@@ -58,7 +58,9 @@ _STRIPPED_BLOCK_RES = tuple(
 )
 # Claude Code appends this settings hint to its recaps.
 _RECAP_HINT_RE = re.compile(r"\s*\(turn off recaps in /config\)\s*$")
-_SLASH_COMMAND_RE = re.compile(r"^/[a-z][a-z0-9_:-]*(\s|$)")
+# Built-in commands are recorded inside <command-name> tags. A raw "/name args" line is a skill
+# invocation the user typed with a request, so only a bare "/name" is rejected here.
+_SLASH_COMMAND_RE = re.compile(r"^/[a-z][a-z0-9_:-]*\s*$")
 _PASTED_TAG_RE = re.compile(r"</?pasted_content[^>]*>")
 _WHITESPACE_RE = re.compile(r"\s+")
 
@@ -279,7 +281,7 @@ def display_name(state: ParseState) -> str:
 
 
 def is_hidden(state: ParseState) -> bool:
-    return state.prompt_count == 0
+    return state.prompt_count == 0 and state.reply_count == 0
 
 
 def parse_timestamp(value: str | None) -> float | None:

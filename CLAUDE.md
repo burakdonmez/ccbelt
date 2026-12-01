@@ -211,6 +211,14 @@ tests/               pytest classes, synthetic transcripts only
 - 2026-12-01: Filter chips got text labels (owner feedback: the hourglass alone was unclear).
 - 2026-12-01: Published at github.com/burakdonmez/ccbelt (public). Install from GitHub with uv or
   pipx for now; PyPI later.
+- 2026-12-01: A session started with a skill (`/code-review 4635 ...`) was hidden: the slash
+  filter rejected its only prompt, so it counted zero prompts. Built-in commands are recorded in
+  `<command-name>` tags; raw `/name args` text is a skill invocation with a request, so only a bare
+  `/name` is rejected now, and a session is hidden only with no prompts and no replies. Parser
+  semantic changes need a SCHEMA_VERSION bump so caches reparse.
+- 2026-12-01: README screenshots come from `serve --preview` with HOME pointed at a demo home and
+  `CLAUDE_CONFIG_DIR` unset (it leaks a real profile in otherwise). The iTerm2 shot is the real
+  panel rendered into a drawn iTerm2 window, not a capture of the user's screen.
 
 ---
 
@@ -222,10 +230,10 @@ tests/               pytest classes, synthetic transcripts only
 - [x] Panel: date groups, sort, search, filters, favorites, rename, working pulse, expiry,
       cost, profiles, new-session form, detail view, keyboard navigation, light/dark
 - [x] CLI: install / restart / uninstall / doctor / serve (+ --preview) / index
-- [x] Test suite (112 tests, synthetic data, no iTerm2 or network), ruff, mypy --strict, CI
+- [x] Test suite (114 tests, synthetic data, no iTerm2 or network), ruff, mypy --strict, CI
+- [x] README screenshots from demo data (panel close-up and panel inside iTerm2)
 
 ### Up Next
 - [ ] Verify in iTerm2: closing a tab clears the dot; `/clear` moves the dot to the new session
 - [ ] Check whether the Toolbelt entry disappears when the script dies
 - [ ] Publish to PyPI so `uv tool install ccbelt` works
-- [ ] A screenshot or GIF made from demo data for the README

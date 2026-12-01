@@ -41,12 +41,16 @@ class TestRealPrompts:
         for text in [
             "<command-name>/model</command-name>",
             "/compact",
-            "/model opus",
+            "/code-review",
             "<local-command-stdout>ok</local-command-stdout>",
             "This session is being continued from a previous conversation that ran out of context.",
             "[Request interrupted by user]",
         ]:
             assert parser.real_prompt_text(user(text)) is None, text
+
+    def test_a_skill_invoked_with_a_request_is_a_prompt(self) -> None:
+        text = "/code-review 4635 and share your findings"
+        assert parser.real_prompt_text(user(text, origin={"kind": "human"})) == text
 
     def test_paths_that_start_with_a_slash_are_still_prompts(self) -> None:
         assert parser.real_prompt_text(user("/Users/me/app/main.py fails, why?")) is not None
@@ -87,6 +91,10 @@ class TestTitlesAndCounts:
     def test_session_without_a_real_prompt_is_hidden(self) -> None:
         state, _ = parse([user("<command-name>/model</command-name>")])
         assert parser.is_hidden(state)
+
+    def test_session_with_replies_but_no_counted_prompt_is_visible(self) -> None:
+        state, _ = parse([user("/code-review"), assistant("msg_1", "Reviewing.")])
+        assert not parser.is_hidden(state)
 
     def test_first_cwd_wins_and_latest_branch_wins(self) -> None:
         state, _ = parse([user("a", cwd="/work/app", branch="main"), user("b", cwd="/work/app/sub", branch="feature")])

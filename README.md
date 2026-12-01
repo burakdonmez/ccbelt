@@ -3,11 +3,14 @@
 All your Claude Code sessions in an iTerm2 side panel. Click one to jump to the tab it's
 running in, or resume it in a new tab if it isn't open. A session is never opened twice.
 
-<img src="docs/screenshot.png" width="320" alt="The ccbelt panel: a search box, filter chips, and a
-list of Claude Code sessions grouped by day, each with a profile badge, project, time, estimated
-cost, git branch and message count.">
+<img src="docs/screenshot-iterm.png" alt="An iTerm2 window with a Claude Code session in the
+main pane and the ccbelt panel in the Toolbelt on the right, listing sessions grouped by day.">
 
 ## What it does
+
+<img src="docs/screenshot.png" width="300" align="right" alt="The ccbelt panel close up: a search
+box, filter chips, and sessions with a profile badge, project, time, estimated cost, git branch
+and message count.">
 
 - **Every session in one list**, across all your projects and all your Claude profiles
   (`~/.claude`, `~/.claude-personal`, ...), grouped by Today / Yesterday / This week / month.
