@@ -1,0 +1,231 @@
+# ccbelt: Claude Code sessions in the iTerm2 Toolbelt
+
+> This file is the source of truth for every Claude Code session.
+> Read it at the start of every session. Update it when anything significant changes.
+
+---
+
+## What This App Is
+
+An open-source macOS tool that lists every Claude Code session on the machine in an iTerm2
+Toolbelt panel (View > Toolbelt > Claude Sessions). Clicking a session focuses the iTerm2 tab it
+is running in, or opens a new tab in the current window, `cd`s to the session's original folder
+and runs `claude --resume <id>`. A session is never opened twice. The list refreshes itself.
+
+For people who run many Claude Code sessions in iTerm2, possibly across several Claude config
+dirs (profiles, e.g. work and personal). Claude Code only. Everything is local: transcripts are
+read, never modified or sent anywhere.
+
+Features: date-grouped list, sort, open/focus, live refresh, full-text search, filters (running /
+favorites / expiring / project), favorites, rename (ccbelt only), working pulse, transcript expiry
+warnings, estimated cost per session, named profiles with per-row badges, a new-session form
+(folder + profile), detail view with a local summary, keyboard navigation. Many features and
+format findings come from ChatBrain (github.com/Yusuf-EROGLU/ChatBrain, MIT), a Swift menu bar
+app over the same records.
+
+Out of scope (decided 2026-12-01): AI summaries via the Anthropic API, archived sessions recovered
+from `history.jsonl`, moving a project folder, Turkish-specific search folding, forking,
+workspace restore, terminals other than iTerm2.
+
+---
+
+## Tech Stack
+
+| Layer | Choice | Reason |
+|---|---|---|
+| Language | Python >= 3.11 | The official `iterm2` package is Python |
+| iTerm2 integration | `iterm2` (PyPI) | Toolbelt web view tool, tabs, sessions, monitors |
+| Web server | `aiohttp`, bound to 127.0.0.1 | Async, same event loop as `iterm2`; serves panel + SSE |
+| Frontend | Plain HTML/CSS/JS, no build step | Easy for contributors to hack on |
+| Cache | SQLite (stdlib), FTS5 | Incremental index + full-text search, rebuildable |
+| Process info | `psutil` | Kernel lookup of a pid's TTY and start time; no `ps` subprocess |
+| Runtime | iTerm2 AutoLaunch shim that `exec`s our venv's Python | Inherits iTerm2's auth cookie, starts/stops with iTerm2, own deps |
+| Packaging | `uv tool install` / `pipx` from GitHub (PyPI later) | Isolated venv per tool |
+| Lint / types / tests | ruff, mypy --strict, pytest (+ pytest-asyncio) | |
+| CI | GitHub Actions, `macos-latest`, Python 3.11 to 3.13 | |
+
+---
+
+## Core Principles
+
+1. **Never trust the transcript schema.** Claude Code's JSONL format is undocumented and changes
+   between versions. The parser ignores unknown record types, defaults missing fields and never
+   crashes on a bad line.
+2. **Read-only on Claude's data.** Never write to `projects/`, `sessions/` or any `settings.json`.
+   ccbelt's own state lives in `~/Library/Application Support/ccbelt/` (0700, files 0600).
+3. **The local server is sensitive.** It can type into the user's terminal: 127.0.0.1 only, random
+   port, per-launch token on every request, Host header check, JSON-only POSTs, strict CSP. The
+   frontend sends only ids, folders and profile keys; every value is validated server-side and
+   every shell argument is `shlex.quote`d.
+4. **Fail safe on live state.** If running sessions can't be determined, keep the last known state
+   and refuse to open anything, rather than risk two processes writing one transcript.
+5. **Only `iterm/bridge.py` imports `iterm2`.** Everything else is testable without iTerm2.
+6. **Measure, don't guess.** Format rules come from real transcripts; prices from a dated source.
+
+---
+
+## Data Model / Config
+
+### Config roots (profiles)
+Claude stores data under a config root: `~/.claude` by default, or `$CLAUDE_CONFIG_DIR`. A machine
+can have several. Roots are auto-detected (`~/.claude`, `$CLAUDE_CONFIG_DIR`, any `~/.claude-*`
+with a `projects/` dir), adjustable with `include_roots` / `exclude_roots` in `config.toml`. Each
+root is a profile; `[profile_names]` in `config.toml` names them, otherwise `.claude` -> Default
+and `.claude-<name>` -> <Name>. Resuming a session from a non-default root runs
+`CLAUDE_CONFIG_DIR=<root> claude --resume <id>`.
+
+### On-disk layout per root (observed with Claude Code 2.1.3xx)
+- `projects/<encoded-cwd>/<sessionId>.jsonl`: transcript. The folder encoding is lossy (`/` and
+  `.` become `-`); never decode it, read `cwd` from records.
+- `projects/<encoded>/<sessionId>/subagents/*.jsonl`: subagent transcripts, all `isSidechain`.
+  Their token usage is added to the parent session; they are never listed as sessions.
+- `projects/<encoded>/<sessionId>/custom-title.json`: `{"customTitle": "..."}` from `/rename`.
+- `sessions/<pid>.json`: Claude's live process registry: `pid`, `sessionId`, `kind`
+  (`interactive` | `bg`), `status` (`idle` | `busy`), `procStart` (UTC, `ps -o lstart` format).
+- `settings.json`: `cleanupPeriodDays` (transcript retention; default 30, 0 = never delete).
+
+### Transcript records used
+- `user`: prompts (filtered by `promptSource`, `origin.kind`, `isMeta`, `toolUseResult`, prefixes).
+- `assistant`: replies, `message.id` (one reply spans several records), `message.usage`,
+  `message.model`.
+- `system/away_summary`: Claude's own end-of-turn recap.
+- `custom-title`, `ai-title`: titles, no timestamp, re-appended over time.
+
+### SessionInfo (derived)
+| Field | Source |
+|---|---|
+| session_id | file stem (never the `session_id` field, which can hold a previous id) |
+| root | config root the file lives under |
+| cwd | `cwd` of the first message (launch folder; cwd can change later) |
+| git_branch | latest `gitBranch`; `HEAD` means no branch |
+| name | custom title > latest ai-title > first real prompt |
+| last_active / started_at | max / min message timestamp (lines are not in time order) |
+| message_count | real prompts + distinct replies |
+| usage, subagent_usage | token buckets `model\|fast\|long` -> [input, cache 5m, cache 1h, read, output] |
+| hidden | no real prompt |
+
+### Open-tab detection
+`sessions/<pid>.json` -> pid -> controlling TTY (psutil, start time verified against `procStart`)
+-> iTerm2 session with the same `tty` variable. Live sessions whose TTY is not in iTerm2 (other
+terminals, `bg` jobs, tmux) are "running elsewhere" and are not resumed.
+
+### ccbelt's own files (`~/Library/Application Support/ccbelt/`)
+`index.sqlite3` (rebuildable cache incl. prompt/reply text for search), `userdata.sqlite3`
+(favorites, names; never reset), `config.toml` (user settings), `ccbelt.log`, `panel.url`
+(running panel URL with token, for `doctor` and browser debugging).
+
+---
+
+## Folder Structure
+
+```
+src/ccbelt/
+  config.py          roots, profiles, state dir, config.toml
+  model.py           dataclasses shared across modules
+  indexer/parser.py  pure incremental JSONL reducer
+  indexer/store.py   SQLite cache + FTS5 search
+  indexer/scanner.py walks roots (incl. subagents), incremental re-parse
+  live/registry.py   Claude's sessions/<pid>.json + pid -> tty
+  iterm/bridge.py    the only iterm2 importer
+  service.py         joins index + live + iTerm2 + user data; actions
+  userdata.py        favorites + custom names
+  retention.py       cleanupPeriodDays -> transcript expiry
+  summary.py         local summary: recap > last reply > prompts
+  projects.py        unique project labels (a/Core vs b/Core)
+  pricing.py         API price table + token buckets -> estimated cost
+  web/server.py      aiohttp app, token middleware, SSE
+  web/static/        index.html, app.css, app.js
+  watcher.py         polling + iTerm2 monitors -> change events
+  app.py             wiring; serve (iTerm2) and serve --preview (no iTerm2)
+  install.py         AutoLaunch shim, API pref, start/stop, doctor checks
+  cli.py             install | restart | uninstall | doctor | serve | index
+tests/               pytest classes, synthetic transcripts only
+```
+
+---
+
+## Decisions Log
+
+- 2026-11-18: No Claude Code hooks. Claude's own `sessions/<pid>.json` registry joined to iTerm2
+  by TTY detects open tabs with zero settings.json edits and no stale state. Hooks
+  (`SessionStart`/`SessionEnd` with `CLAUDE_PID` + `ITERM_SESSION_ID`) are the fallback
+  LiveSource if the registry ever disappears.
+- 2026-11-18: Multi-root support from day one (`~/.claude-*` auto-detect + config).
+- 2026-11-18: Row name = custom title > ai-title > first prompt.
+- 2026-11-18: Runtime = AutoLaunch basic script that `os.execv`s our venv Python, keeping iTerm2's
+  injected `ITERM2_COOKIE`/`ITERM2_KEY`. launchd rejected: it needs AppleScript cookie requests
+  with a permission prompt and retry loops while iTerm2 is closed.
+- 2026-11-18: Incremental indexing by byte offset (files are append-only in practice). A 64-byte
+  anchor before the offset detects in-place rewrites; inode change or shrink -> full reparse.
+- 2026-11-18: Name `ccbelt` (avoid "Claude" in the name for trademark reasons).
+- 2026-11-18: Tests are written after features are done (owner's preference).
+- 2026-12-01: Bug from real use: `ps` timed out (5 s, likely during wake from sleep), every
+  session briefly looked closed and a click could have opened a duplicate. Replaced `ps` with
+  psutil (a few ms) and made a failed live read keep the last known state; opening is refused
+  while the live state is unknown.
+- 2026-12-01: `procStart` is written in UTC with C-locale formatting; local time is also accepted
+  (as in ChatBrain). Records without it are kept, not dropped.
+- 2026-12-01: Real-prompt filter follows ChatBrain: reject non-human `promptSource` /
+  `origin.kind`, strip `<system-reminder>` blocks before prefix checks, narrow slash-command
+  regex. Deviation: `promptSource: "queued"` is accepted (typed while Claude was busy).
+- 2026-12-01: Timestamps are not monotonic within a file; started/last active are min/max.
+- 2026-12-01: Summary = `system/away_summary` recap > last reply's leading lines > prompts.
+  Claude appends "(turn off recaps in /config)" to recaps; stripped.
+- 2026-12-01: Search = SQLite FTS5 (`unicode61 remove_diacritics 2`) over every prompt and reply,
+  unioned with an in-memory match on names/project/branch so a fresh rename is findable. The
+  cache therefore stores prompt/reply text; the README says so.
+- 2026-12-01: Favorites and names live in `userdata.sqlite3`, separate from the rebuildable cache,
+  never under a Claude config dir (Claude re-appends its own title every turn anyway).
+- 2026-12-01: Expiry = file mtime + `cleanupPeriodDays` (per root, default 30, 0 = off); warn at
+  7 days. Live sessions never show as expiring.
+- 2026-12-01: Rename was too hidden in the detail view (owner feedback). Rows have a ✎ button
+  (same size as ☆) that edits inline. A renamed row shows ccbelt's name on top and Claude's own
+  name ("Claude: …") small underneath, so the name `/resume` shows is never lost. One shared
+  editor serves row and detail: pre-filled, Enter or blur saves, Esc cancels, empty restores;
+  list renders are held while it is open.
+- 2026-12-01: Cost per session (owner request). Source = `message.usage`, counted once per reply
+  id (every record of a reply repeats it), plus subagent transcripts (all `isSidechain`, so usage
+  is counted before the sidechain check). Claude's own `cost-state` record was rejected: it covers
+  only the last run (roughly half the summed total on one measured session) and forked sessions
+  inherit the parent's total. Rows show API-equivalent cost (owner's choice over raw tokens: cache
+  reads dominate raw totals but cost 10% or less of input). Parser stores token buckets; prices
+  are applied at display time from `pricing.py` (list prices as of 2026-11-03), so a price update
+  needs no re-index. Unknown models are reported as unpriced, never guessed.
+- 2026-12-01: The project-only "New chat" button was too hidden and silently picked the profile.
+  Replaced by a + button / `n` opening a form: folder (known projects by recency, or any existing
+  absolute/~ path) and profile (preselected to the one last used in that folder). Profiles get
+  display names from `[profile_names]` in config.toml. Every row shows a profile badge (owner's
+  choice), colored by profile order.
+- 2026-12-01: `ccbelt serve --preview` runs the panel without iTerm2 on a throwaway temp cache, so
+  UI work and headless-Chrome screenshots never touch the running instance's files.
+- 2026-12-01: iTerm2 3.7 provisions its own Python for scripts with uv (in its support folder);
+  older versions prompt to download a runtime. The shim only needs the standard library, so
+  either works; no separate runtime step is required.
+- 2026-12-01: `ccbelt install` does the whole setup: writes the shim, offers to enable the Python
+  API (`defaults write`, effective after an iTerm2 restart), and if iTerm2 is running starts the
+  panel immediately via `osascript ... launch API script named "ccbelt.py"` (restarting any running
+  instance, so it doubles as the post-upgrade step). `ccbelt restart` and `uninstall` stop/start
+  the running server via psutil.
+- 2026-12-01: Multi-word search matched only when all words were in the same message (found by
+  the tests). Now each word is matched per session and the results intersected.
+- 2026-12-01: Filter chips got text labels (owner feedback: the hourglass alone was unclear).
+- 2026-12-01: Published at github.com/burakdonmez/ccbelt (public). Install from GitHub with uv or
+  pipx for now; PyPI later.
+
+---
+
+## Build Status
+
+### Done
+- [x] Investigation (session format, iTerm2 API, hooks) and plan
+- [x] Indexer (incremental, anchored), live registry (psutil), iTerm2 bridge, service, server, SSE
+- [x] Panel: date groups, sort, search, filters, favorites, rename, working pulse, expiry,
+      cost, profiles, new-session form, detail view, keyboard navigation, light/dark
+- [x] CLI: install / restart / uninstall / doctor / serve (+ --preview) / index
+- [x] Test suite (112 tests, synthetic data, no iTerm2 or network), ruff, mypy --strict, CI
+
+### Up Next
+- [ ] Verify in iTerm2: closing a tab clears the dot; `/clear` moves the dot to the new session
+- [ ] Check whether the Toolbelt entry disappears when the script dies
+- [ ] Publish to PyPI so `uv tool install ccbelt` works
+- [ ] A screenshot or GIF made from demo data for the README

@@ -1,0 +1,427 @@
+"""Joins the transcript index, live Claude processes, iTerm2 and user data into what the panel shows."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import shlex
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ccbelt.indexer.parser import parse_timestamp
+from ccbelt.indexer.scanner import Scanner
+from ccbelt.iterm.bridge import Terminal
+from ccbelt.live.registry import LiveSource
+from ccbelt.model import ITermSession, LiveProcess, OpenState, SessionInfo, is_valid_session_id
+from ccbelt.pricing import (
+    CACHE_READ,
+    CACHE_WRITE_1H,
+    CACHE_WRITE_5M,
+    INPUT,
+    OUTPUT,
+    PRICES_AS_OF,
+    bucket_cost,
+    merge_usage,
+    split_key,
+    total_cost,
+)
+from ccbelt.projects import project_labels
+from ccbelt.retention import Retention
+from ccbelt.summary import summarize
+from ccbelt.userdata import UserData
+
+logger = logging.getLogger(__name__)
+
+TAB_TITLE_MAX = 40
+# How long a tab we opened counts as "open" before Claude's registry has confirmed it.
+PENDING_TTL_SECONDS = 60.0
+
+
+class OpenError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+@dataclass(slots=True)
+class _Pending:
+    iterm_session_id: str
+    tty: str | None
+    created: float
+
+
+class SessionService:
+    def __init__(
+        self,
+        scanner: Scanner,
+        live: LiveSource,
+        terminal: Terminal,
+        userdata: UserData,
+        default_root: Path,
+        profiles: dict[Path, str] | None = None,
+        retention: Retention | None = None,
+    ) -> None:
+        self._scanner = scanner
+        self._live = live
+        self._terminal = terminal
+        self._userdata = userdata
+        self._default_root = default_root
+        self._profiles = profiles or {default_root: "Default"}
+        self._retention = retention or Retention()
+        self._open_lock = asyncio.Lock()
+        self._pending: dict[str, _Pending] = {}
+        self._live_by_session: dict[str, list[LiveProcess]] = {}
+        self._live_failed = False
+        self._iterm_by_tty: dict[str, str] = {}
+        self._iterm_ids: set[str] = set()
+        self._snapshot: dict[str, Any] = {"sessions": [], "projects": [], "warnings": []}
+        self._snapshot_json = ""
+
+    @property
+    def snapshot(self) -> dict[str, Any]:
+        return self._snapshot
+
+    async def refresh(self) -> bool:
+        """Re-read everything. Returns True if the panel needs an update."""
+        await asyncio.to_thread(self._scanner.scan)
+        await self._refresh_live()
+        return self._rebuild()
+
+    def _rebuild(self) -> bool:
+        snapshot = self._build_snapshot()
+        encoded = json.dumps(snapshot, sort_keys=True)
+        if encoded == self._snapshot_json:
+            return False
+        self._snapshot, self._snapshot_json = snapshot, encoded
+        return True
+
+    # Actions
+
+    async def open_or_focus(self, session_id: object) -> str:
+        """Focus the tab running the session, or resume it in a new tab. Returns "focused" or "opened"."""
+        info = self._require(session_id)
+        async with self._open_lock:
+            await self._refresh_live()
+            state, iterm_id = self._state_for(info.session_id)
+            if state is OpenState.OPEN and iterm_id is not None:
+                if await self._terminal.focus(iterm_id):
+                    return "focused"
+                self._pending.pop(info.session_id, None)
+            if state is OpenState.ELSEWHERE:
+                raise OpenError(
+                    "running_elsewhere",
+                    "This session is running outside iTerm2 (another terminal or a background job).",
+                )
+            if self._live_failed:
+                raise OpenError("live_unknown", "Can't tell right now whether this session is already running.")
+            _require_dir(info.cwd)
+            opened = await self._terminal.open_tab(
+                build_resume_command(info, self._default_root), _tab_title(self._display_name(info))
+            )
+            self._pending[info.session_id] = _Pending(opened.session_id, opened.tty, time.monotonic())
+            self._iterm_ids.add(opened.session_id)
+            return "opened"
+
+    async def new_session(self, cwd: object, profile: object) -> str:
+        """Open a tab in `cwd` and start a fresh `claude` under the chosen profile. Returns the folder used."""
+        root = next((r for r in self._profiles if str(r) == profile), None)
+        if root is None:
+            raise OpenError("bad_profile", "Unknown profile.")
+        folder = _resolve_folder(cwd)
+        title = _tab_title(Path(folder).name or folder)
+        await self._terminal.open_tab(build_new_command(folder, root, self._default_root), title)
+        return folder
+
+    async def copy_resume_command(self, session_id: object) -> None:
+        info = self._require(session_id)
+        command = build_resume_command(info, self._default_root)
+        proc = await asyncio.create_subprocess_exec("/usr/bin/pbcopy", stdin=asyncio.subprocess.PIPE)
+        await proc.communicate(command.encode())
+
+    def set_favorite(self, session_id: object, value: object) -> None:
+        info = self._require(session_id)
+        self._userdata.set_favorite(info.session_id, bool(value))
+        self._rebuild()
+
+    def rename(self, session_id: object, name: object) -> str | None:
+        info = self._require(session_id)
+        if name is not None and not isinstance(name, str):
+            raise OpenError("bad_name", "Invalid name.")
+        stored = self._userdata.set_name(info.session_id, name)
+        self._rebuild()
+        return stored
+
+    def search(self, query: str) -> list[str]:
+        """Ids of visible sessions matching every word, in prompts, replies, names, projects or branches."""
+        words = _fold(query).split()
+        if not words:
+            return []
+        fts = self._scanner.search(query) or set()
+        labels = self._labels()
+        matches: list[str] = []
+        for info in self._scanner.sessions():
+            if info.hidden:
+                continue
+            if info.session_id in fts:
+                matches.append(info.session_id)
+                continue
+            haystack = _fold(
+                " ".join(
+                    filter(
+                        None,
+                        [
+                            self._display_name(info),
+                            info.name,
+                            labels.get(info.cwd or "", ""),
+                            info.cwd,
+                            info.git_branch,
+                        ],
+                    )
+                )
+            )
+            if all(word in haystack for word in words):
+                matches.append(info.session_id)
+        return matches
+
+    def detail(self, session_id: object) -> dict[str, Any]:
+        info = self._require(session_id)
+        state, _ = self._state_for(info.session_id)
+        summary = summarize(info)
+        prompts = [{"at": parse_timestamp(p.timestamp), "text": p.text[:2000]} for p in self._scanner.prompts(info)]
+        return {
+            **self._row(info, self._labels(), state),
+            "summary": summary.text,
+            "summarySource": summary.source,
+            "prompts": prompts,
+            "replies": info.reply_count,
+            "startedAt": info.started_at,
+            "versions": list(info.versions),
+            "usage": usage_breakdown(info),
+            "configDir": str(info.root),
+            "transcript": str(info.path),
+            "resumeCommand": build_resume_command(info, self._default_root) if info.cwd else None,
+        }
+
+    # Internals
+
+    def _require(self, session_id: object) -> SessionInfo:
+        if not is_valid_session_id(session_id):
+            raise OpenError("invalid_id", "Invalid session id.")
+        assert isinstance(session_id, str)
+        info = self._scanner.get(session_id)
+        if info is None:
+            raise OpenError("not_found", "Session not found. It may have been deleted.")
+        return info
+
+    async def _refresh_live(self) -> None:
+        iterm_sessions = await self._terminal.sessions()
+        self._iterm_by_tty = {s.tty: s.session_id for s in iterm_sessions if s.tty}
+        self._iterm_ids = {s.session_id for s in iterm_sessions}
+        try:
+            processes = await asyncio.to_thread(self._live.processes)
+        except Exception:
+            # Keep the last known state: reporting everything as closed would let a click
+            # resume a session that is already running.
+            logger.warning("reading live Claude processes failed", exc_info=True)
+            self._live_failed = True
+        else:
+            self._live_by_session = _index_live(processes)
+            self._live_failed = False
+        self._expire_pending(iterm_sessions)
+
+    def _expire_pending(self, iterm_sessions: list[ITermSession]) -> None:
+        now = time.monotonic()
+        live_ids = {s.session_id for s in iterm_sessions}
+        for session_id, pending in list(self._pending.items()):
+            procs = self._live_by_session.get(session_id, [])
+            confirmed = pending.tty is not None and any(p.tty == pending.tty for p in procs)
+            if confirmed or pending.iterm_session_id not in live_ids or now - pending.created > PENDING_TTL_SECONDS:
+                del self._pending[session_id]
+
+    def _state_for(self, session_id: str) -> tuple[OpenState, str | None]:
+        procs = self._live_by_session.get(session_id, [])
+        for proc in procs:
+            if proc.tty is not None and proc.tty in self._iterm_by_tty:
+                return OpenState.OPEN, self._iterm_by_tty[proc.tty]
+        pending = self._pending.get(session_id)
+        if pending is not None and pending.iterm_session_id in self._iterm_ids:
+            return OpenState.OPEN, pending.iterm_session_id
+        if procs:
+            return OpenState.ELSEWHERE, None
+        return OpenState.CLOSED, None
+
+    def _profile_label(self, root: Path) -> str:
+        return self._profiles.get(root) or root.name
+
+    def _display_name(self, info: SessionInfo) -> str:
+        return self._userdata.name(info.session_id) or info.name
+
+    def _labels(self) -> dict[str, str]:
+        return project_labels(s.cwd for s in self._scanner.sessions() if s.cwd and not s.hidden)
+
+    def _row(self, info: SessionInfo, labels: dict[str, str], state: OpenState) -> dict[str, Any]:
+        procs = self._live_by_session.get(info.session_id, [])
+        custom = self._userdata.name(info.session_id)
+        cost = total_cost(info.usage, info.subagent_usage)
+        return {
+            "id": info.session_id,
+            "name": custom or info.name,
+            "renamed": custom is not None,
+            "claudeName": info.name,
+            "favorite": self._userdata.is_favorite(info.session_id),
+            "project": labels.get(info.cwd or "", info.project),
+            "projectKey": info.cwd,
+            "cwd": info.cwd,
+            "branch": info.git_branch,
+            "lastActive": info.last_active,
+            "messages": info.message_count,
+            "promptCount": info.prompt_count,
+            "cost": round(cost.usd, 4),
+            "costPartial": cost.partial,
+            "state": state.value,
+            "busy": any(p.status == "busy" for p in procs),
+            "expiresAt": None if procs else self._retention.expires_at(info.root, info.file_mtime),
+            "profile": self._profile_label(info.root),
+            "profileKey": str(info.root),
+        }
+
+    def _build_snapshot(self) -> dict[str, Any]:
+        visible = [s for s in self._scanner.sessions() if not s.hidden]
+        labels = project_labels(s.cwd for s in visible if s.cwd)
+        rows = [self._row(info, labels, self._state_for(info.session_id)[0]) for info in visible]
+        counts: dict[str, int] = {}
+        costs: dict[str, float] = {}
+        for row in rows:
+            cwd = row["projectKey"]
+            if cwd:
+                counts[cwd] = counts.get(cwd, 0) + 1
+                costs[cwd] = costs.get(cwd, 0.0) + row["cost"]
+        projects = sorted(
+            ({"key": cwd, "label": labels[cwd], "count": n, "cost": round(costs[cwd], 4)} for cwd, n in counts.items()),
+            key=lambda p: str(p["label"]).casefold(),
+        )
+        warnings = []
+        if not self._live.available():
+            warnings.append("Claude's live session registry was not found, so open tabs cannot be detected.")
+        if self._live_failed:
+            warnings.append("Couldn't read running Claude processes; showing the last known state.")
+        if not self._scanner.fts_available:
+            warnings.append("Full-text search is unavailable; search only covers names, projects and branches.")
+        profiles = [
+            {
+                "key": str(root),
+                "label": label,
+                "default": root == self._default_root,
+                "count": sum(1 for r in rows if r["profileKey"] == str(root)),
+            }
+            for root, label in self._profiles.items()
+        ]
+        return {
+            "sessions": rows,
+            "projects": projects,
+            "profiles": profiles,
+            "warnings": warnings,
+            "warningDays": 7,
+        }
+
+
+def usage_breakdown(info: SessionInfo) -> dict[str, Any]:
+    """Tokens and estimated cost per model, including the session's subagents."""
+    merged = merge_usage(info.usage, info.subagent_usage)
+    models: dict[str, dict[str, Any]] = {}
+    for key, tokens in merged.items():
+        model = split_key(key)[0]
+        entry = models.setdefault(
+            model,
+            {
+                "model": model,
+                "label": model_label(model),
+                "cost": 0.0,
+                "priced": True,
+                "input": 0,
+                "cacheWrite": 0,
+                "cacheRead": 0,
+                "output": 0,
+            },
+        )
+        cost = bucket_cost(key, tokens)
+        if cost is None:
+            entry["priced"] = False
+        else:
+            entry["cost"] += cost
+        entry["input"] += tokens[INPUT]
+        entry["cacheWrite"] += tokens[CACHE_WRITE_5M] + tokens[CACHE_WRITE_1H]
+        entry["cacheRead"] += tokens[CACHE_READ]
+        entry["output"] += tokens[OUTPUT]
+    total = total_cost(merged)
+    return {
+        "cost": round(total.usd, 4),
+        "partial": total.partial,
+        "subagentCost": round(total_cost(info.subagent_usage).usd, 4),
+        "models": sorted(models.values(), key=lambda m: -float(m["cost"])),
+        "pricesAsOf": PRICES_AS_OF,
+    }
+
+
+def model_label(model: str) -> str:
+    """claude-opus-5-5 -> Opus 5.5"""
+    parts = model.removeprefix("claude-").split("-")
+    if not parts or not parts[0].isalpha():
+        return model
+    return " ".join([parts[0].capitalize(), ".".join(p for p in parts[1:] if p.isdigit())]).strip()
+
+
+def build_resume_command(info: SessionInfo, default_root: Path) -> str:
+    if not info.cwd:
+        raise ValueError("session has no cwd")
+    parts = ["cd", shlex.quote(info.cwd), "&&", *_config_env(info.root, default_root)]
+    parts += ["claude", "--resume", shlex.quote(info.session_id)]
+    return " ".join(parts)
+
+
+def build_new_command(cwd: str, root: Path, default_root: Path) -> str:
+    return " ".join(["cd", shlex.quote(cwd), "&&", *_config_env(root, default_root), "claude"])
+
+
+def _config_env(root: Path, default_root: Path) -> list[str]:
+    return [] if root == default_root else [f"CLAUDE_CONFIG_DIR={shlex.quote(str(root))}"]
+
+
+def _resolve_folder(cwd: object) -> str:
+    """A folder typed or picked in the panel: absolute (or ~), existing, and a directory."""
+    if not isinstance(cwd, str) or not cwd.strip() or len(cwd) > 1024 or "\0" in cwd:
+        raise OpenError("bad_folder", "Choose a folder.")
+    path = Path(os.path.expanduser(cwd.strip()))
+    if not path.is_absolute():
+        raise OpenError("bad_folder", "Use a full path, like ~/projects/app.")
+    if not path.is_dir():
+        raise OpenError("bad_folder", f"No such folder: {cwd.strip()}")
+    return os.path.normpath(path)
+
+
+def _require_dir(cwd: str | None) -> None:
+    if not cwd or not os.path.isdir(cwd):
+        raise OpenError("cwd_missing", f"The session's folder no longer exists: {cwd or 'unknown'}")
+
+
+def _index_live(processes: list[LiveProcess]) -> dict[str, list[LiveProcess]]:
+    by_session: dict[str, list[LiveProcess]] = {}
+    for proc in processes:
+        by_session.setdefault(proc.session_id, []).append(proc)
+    return by_session
+
+
+def _tab_title(name: str) -> str:
+    return name if len(name) <= TAB_TITLE_MAX else name[: TAB_TITLE_MAX - 1] + "…"
+
+
+def _fold(text: str) -> str:
+    """Case- and accent-insensitive form for in-memory matching (é -> e)."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))

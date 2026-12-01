@@ -1,0 +1,68 @@
+[project]
+name = "ccbelt"
+version = "0.1.0"
+description = "All your Claude Code sessions in an iTerm2 side panel: search them, resume them, jump to their tab."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "ccbelt contributors" }]
+classifiers = [
+    "Environment :: MacOS X",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+]
+dependencies = [
+    "iterm2>=2.7",
+    "aiohttp>=3.9",
+    "psutil>=5.9",
+]
+
+[project.urls]
+Homepage = "https://github.com/burakdonmez/ccbelt"
+Issues = "https://github.com/burakdonmez/ccbelt/issues"
+
+[project.scripts]
+ccbelt = "ccbelt.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "types-psutil>=7.2.2.20261122",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ccbelt"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests use fake /tmp paths and dummy tokens on purpose.
+"tests/**" = ["S105", "S106", "S108"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["iterm2", "iterm2.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = ["ignore::DeprecationWarning:websockets.*"]

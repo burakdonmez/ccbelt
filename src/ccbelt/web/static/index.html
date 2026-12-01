@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Claude Sessions</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <main id="list-view">
+    <header class="bar">
+      <div class="search-row">
+        <input id="search" class="search" type="search" placeholder="Search sessions" autocomplete="off"
+               spellcheck="false" aria-label="Search sessions (press / to focus)">
+        <button type="button" class="new-btn" id="new-btn" aria-expanded="false" aria-controls="new-form"
+                title="New session (n)">+</button>
+      </div>
+      <div class="filters" role="toolbar" aria-label="Filters">
+        <button type="button" class="chip" id="filter-live" aria-pressed="false"
+                title="Sessions running right now">
+          <span class="chip-dot" aria-hidden="true"></span><span>Running</span><span class="chip-count"></span>
+        </button>
+        <button type="button" class="chip" id="filter-fav" aria-pressed="false" title="Sessions you starred">
+          <span aria-hidden="true">★</span><span>Favorites</span><span class="chip-count"></span>
+        </button>
+        <button type="button" class="chip" id="filter-expiring" aria-pressed="false"
+                title="Claude Code deletes these transcripts within a week. Resume one to keep it.">
+          <span aria-hidden="true">⌛</span><span>Expiring</span><span class="chip-count"></span>
+        </button>
+      </div>
+      <div class="selects">
+        <select id="filter-project" class="select" aria-label="Project">
+          <option value="">All projects</option>
+        </select>
+        <select id="sort" class="select" aria-label="Sort by">
+          <option value="lastActive">Recent</option>
+          <option value="project">Project</option>
+          <option value="name">Name</option>
+          <option value="messages">Messages</option>
+          <option value="cost">Cost</option>
+        </select>
+      </div>
+      <form class="new-form" id="new-form" hidden>
+        <div class="new-title">New session</div>
+        <label class="field">
+          <span class="field-label">Folder</span>
+          <select id="new-folder" class="select"></select>
+        </label>
+        <input id="new-path" class="path-input" type="text" placeholder="~/projects/app" spellcheck="false"
+               autocomplete="off" aria-label="Folder path" hidden>
+        <div class="field">
+          <span class="field-label">Profile</span>
+          <div class="segmented" id="new-profile" role="radiogroup" aria-label="Claude profile"></div>
+        </div>
+        <div class="new-actions">
+          <button type="submit" class="btn primary">Start in new tab</button>
+          <button type="button" class="btn" id="new-cancel">Cancel</button>
+        </div>
+      </form>
+    </header>
+    <div class="banner" id="banner" role="status" hidden></div>
+    <ul class="list" id="list" aria-label="Claude Code sessions"></ul>
+    <p class="empty" id="empty" hidden></p>
+    <footer class="footer" id="footer"></footer>
+  </main>
+
+  <section id="detail-view" class="detail" hidden aria-live="polite">
+    <header class="detail-bar">
+      <button type="button" class="link" id="detail-back" title="Back (Esc)">‹ Sessions</button>
+      <button type="button" class="star" id="detail-star" aria-pressed="false" title="Favorite">☆</button>
+    </header>
+    <div class="detail-body" id="detail-body"></div>
+  </section>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any, ClassVar
+
+import psutil
+import pytest
+from conftest import FakeRoot
+
+from ccbelt.live import registry
+from ccbelt.live.registry import ClaudeRegistry
+
+SID = "bbbbbbbb-0000-0000-0000-000000000001"
+STARTED = 1_790_000_000.0
+
+
+class FakeProcess:
+    """What psutil would report for a pid: when it started and its terminal."""
+
+    table: ClassVar[dict[int, tuple[float, str | None]]] = {}
+
+    def __init__(self, pid: int) -> None:
+        if pid not in self.table:
+            raise psutil.NoSuchProcess(pid)
+        self.created, self.tty = self.table[pid]
+
+    @contextmanager
+    def oneshot(self) -> Iterator[None]:
+        yield
+
+    def create_time(self) -> float:
+        return self.created
+
+    def terminal(self) -> str | None:
+        return self.tty
+
+
+@pytest.fixture(autouse=True)
+def fake_psutil(monkeypatch: pytest.MonkeyPatch) -> dict[int, tuple[float, str | None]]:
+    FakeProcess.table = {}
+    monkeypatch.setattr(registry.psutil, "Process", FakeProcess)
+    return FakeProcess.table
+
+
+def proc_start(epoch: float, utc: bool = True) -> str:
+    return time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(epoch) if utc else time.localtime(epoch))
+
+
+class TestClaudeRegistry:
+    def test_live_process_maps_to_its_tty(self, make_root: Callable[..., FakeRoot], fake_psutil: Any) -> None:
+        root = make_root()
+        root.live(4242, SID, status="busy", procStart=proc_start(STARTED))
+        fake_psutil[4242] = (STARTED + 0.4, "/dev/ttys004")
+        [proc] = ClaudeRegistry((root.path,)).processes()
+        assert (proc.session_id, proc.tty, proc.status) == (SID, "/dev/ttys004", "busy")
+
+    def test_proc_start_in_local_time_is_also_accepted(
+        self, make_root: Callable[..., FakeRoot], fake_psutil: Any
+    ) -> None:
+        root = make_root()
+        root.live(4242, SID, procStart=proc_start(STARTED, utc=False))
+        fake_psutil[4242] = (STARTED, "/dev/ttys004")
+        assert len(ClaudeRegistry((root.path,)).processes()) == 1
+
+    def test_dead_process_is_dropped(self, make_root: Callable[..., FakeRoot]) -> None:
+        root = make_root()
+        root.live(4242, SID)
+        assert ClaudeRegistry((root.path,)).processes() == []
+
+    def test_recycled_pid_is_dropped(self, make_root: Callable[..., FakeRoot], fake_psutil: Any) -> None:
+        root = make_root()
+        root.live(4242, SID, procStart=proc_start(STARTED))
+        fake_psutil[4242] = (STARTED + 86400, "/dev/ttys004")
+        assert ClaudeRegistry((root.path,)).processes() == []
+
+    def test_record_without_proc_start_is_kept(self, make_root: Callable[..., FakeRoot], fake_psutil: Any) -> None:
+        root = make_root()
+        root.live(4242, SID)
+        fake_psutil[4242] = (STARTED, None)
+        [proc] = ClaudeRegistry((root.path,)).processes()
+        assert proc.tty is None
+
+    def test_malformed_records_are_skipped(self, make_root: Callable[..., FakeRoot], fake_psutil: Any) -> None:
+        root = make_root()
+        (root.path / "sessions").mkdir()
+        (root.path / "sessions" / "1.json").write_text("{not json")
+        (root.path / "sessions" / "2.json").write_text('{"pid": "x", "sessionId": "nope"}')
+        root.live(4242, "not-a-uuid")
+        fake_psutil[4242] = (STARTED, "/dev/ttys004")
+        assert ClaudeRegistry((root.path,)).processes() == []
+
+    def test_availability_follows_the_sessions_dir(self, make_root: Callable[..., FakeRoot]) -> None:
+        root = make_root()
+        assert not ClaudeRegistry((root.path,)).available()
+        (root.path / "sessions").mkdir()
+        assert ClaudeRegistry((root.path,)).available()
