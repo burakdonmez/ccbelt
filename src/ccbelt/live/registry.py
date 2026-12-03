@@ -34,6 +34,10 @@ class LiveSource(Protocol):
 
     def available(self) -> bool: ...
 
+    def stop(self, procs: list[LiveProcess], timeout: float) -> bool:
+        """Ask these processes to exit (SIGTERM); True once all of them are gone."""
+        ...
+
 
 class ClaudeRegistry:
     def __init__(self, roots: tuple[Path, ...]) -> None:
@@ -50,6 +54,21 @@ class ClaudeRegistry:
                 if proc is not None:
                     result.append(proc)
         return result
+
+    def stop(self, procs: list[LiveProcess], timeout: float) -> bool:
+        running: list[psutil.Process] = []
+        for proc in procs:
+            try:
+                process = psutil.Process(proc.pid)
+                process.terminate()
+            except psutil.NoSuchProcess:
+                continue
+            except psutil.Error:
+                logger.warning("cannot stop pid %d", proc.pid, exc_info=True)
+                return False
+            running.append(process)
+        _, alive = psutil.wait_procs(running, timeout=timeout)
+        return not alive
 
 
 def _resolve(root: Path, data: dict[str, object]) -> LiveProcess | None:
@@ -77,6 +96,7 @@ def _resolve(root: Path, data: dict[str, object]) -> LiveProcess | None:
         kind=str(data.get("kind") or "interactive"),
         status=str(data.get("status") or ""),
         tty=tty or None,
+        entrypoint=str(data.get("entrypoint") or ""),
     )
 
 

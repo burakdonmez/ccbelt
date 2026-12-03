@@ -59,6 +59,12 @@ class LiveProcess:
     kind: str
     status: str
     tty: str | None
+    # "sdk-cli" = headless child of `claude remote-control` (a session started from the phone or web).
+    entrypoint: str = ""
+
+    @property
+    def headless(self) -> bool:
+        return self.entrypoint == "sdk-cli"
 
 
 @dataclass(frozen=True, slots=True)

@@ -64,6 +64,19 @@ class TestClaudeRegistry:
         [proc] = ClaudeRegistry((root.path,)).processes()
         assert (proc.session_id, proc.tty, proc.status) == (SID, "/dev/ttys004", "busy")
 
+    def test_headless_remote_control_children_are_marked(
+        self, make_root: Callable[..., FakeRoot], fake_psutil: Any
+    ) -> None:
+        root = make_root()
+        root.live(4242, SID, entrypoint="sdk-cli")
+        fake_psutil[4242] = (STARTED, "/dev/pts/4")
+        [proc] = ClaudeRegistry((root.path,)).processes()
+        assert proc.headless
+
+    def test_stopping_a_process_that_already_exited_succeeds(self) -> None:
+        proc = registry.LiveProcess(4242, SID, Path("/x"), "interactive", "idle", None, "sdk-cli")
+        assert ClaudeRegistry(()).stop([proc], timeout=0.1)
+
     def test_proc_start_in_local_time_is_also_accepted(
         self, make_root: Callable[..., FakeRoot], fake_psutil: Any
     ) -> None:

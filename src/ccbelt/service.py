@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 TAB_TITLE_MAX = 40
 # How long a tab we opened counts as "open" before Claude's registry has confirmed it.
 PENDING_TTL_SECONDS = 60.0
+TAKE_OVER_TIMEOUT_SECONDS = 10.0
 
 
 class OpenError(Exception):
@@ -126,10 +127,7 @@ class SessionService:
                     return OpenResult("focused", await self._terminal.window_hint(term_id))
                 self._pending.pop(info.session_id, None)
             if state is OpenState.ELSEWHERE:
-                raise OpenError(
-                    "running_elsewhere",
-                    "This session is running somewhere else (another terminal window or app, or a background job).",
-                )
+                await self._take_over(info.session_id)
             if self._live_failed:
                 raise OpenError("live_unknown", "Can't tell right now whether this session is already running.")
             _require_dir(info.cwd)
@@ -241,6 +239,29 @@ class SessionService:
         if info is None:
             raise OpenError("not_found", "Session not found. It may have been deleted.")
         return info
+
+    async def _take_over(self, session_id: str) -> None:
+        """Stop a headless Remote Control copy of the session so it can be resumed in a tab.
+
+        Sessions started from the Claude app run as terminal-less children of `claude remote-control`.
+        Resuming one in a tab while that copy runs would put two processes on one conversation, so the
+        copy is stopped first, and only while it is idle. Anything else running elsewhere is refused.
+        """
+        procs = self._live_by_session.get(session_id, [])
+        if not procs or not all(p.headless for p in procs):
+            raise OpenError(
+                "running_elsewhere",
+                "This session is running somewhere else (another terminal window or app, or a background job).",
+            )
+        if any(p.status == "busy" for p in procs):
+            raise OpenError(
+                "busy_elsewhere",
+                "Claude is still working on this session in the Claude app. Try again when it has finished.",
+            )
+        stopped = await asyncio.to_thread(self._live.stop, procs, TAKE_OVER_TIMEOUT_SECONDS)
+        await self._refresh_live()
+        if not stopped or self._live_by_session.get(session_id):
+            raise OpenError("take_over_failed", "Could not stop the Claude app's copy of this session. Try again.")
 
     async def _refresh_live(self) -> None:
         term_sessions = await self._terminal.sessions()

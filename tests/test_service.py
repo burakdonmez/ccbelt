@@ -26,10 +26,17 @@ class Harness:
         profiles = {roots[0].path: "Work", **{r.path: "Personal" for r in roots[1:]}}
         self.service = SessionService(scanner, self.live, self.terminal, self.userdata, roots[0].path, profiles)
 
-    def running(self, session_id: str, tty: str | None, root: FakeRoot | None = None, status: str = "idle") -> None:
+    def running(
+        self,
+        session_id: str,
+        tty: str | None,
+        root: FakeRoot | None = None,
+        status: str = "idle",
+        entrypoint: str = "cli",
+    ) -> None:
         root = root or self.roots[0]
         self.live.procs.append(
-            LiveProcess(1000 + len(self.live.procs), session_id, root.path, "interactive", status, tty)
+            LiveProcess(1000 + len(self.live.procs), session_id, root.path, "interactive", status, tty, entrypoint)
         )
 
     def row(self, session_id: str) -> dict[str, object]:
@@ -83,6 +90,32 @@ class TestOpenOrFocus:
         with pytest.raises(OpenError) as err:
             await harness.service.open_or_focus(SID)
         assert err.value.code == "running_elsewhere"
+        assert harness.terminal.opened == []
+        assert harness.live.stopped == []
+
+    async def test_an_idle_session_from_the_claude_app_is_taken_over(self, harness: Harness) -> None:
+        harness.running(SID, "/dev/pts/9", entrypoint="sdk-cli")
+        await harness.service.refresh()
+        assert harness.row(SID)["state"] == "elsewhere"
+        assert (await harness.service.open_or_focus(SID)).action == "opened"
+        assert harness.live.stopped == [1000]
+        assert harness.terminal.opened[0][0].endswith(f"claude --resume {SID}")
+
+    async def test_a_busy_session_from_the_claude_app_is_left_alone(self, harness: Harness) -> None:
+        harness.running(SID, "/dev/pts/9", status="busy", entrypoint="sdk-cli")
+        await harness.service.refresh()
+        with pytest.raises(OpenError) as err:
+            await harness.service.open_or_focus(SID)
+        assert err.value.code == "busy_elsewhere"
+        assert (harness.live.stopped, harness.terminal.opened) == ([], [])
+
+    async def test_no_tab_opens_when_the_app_copy_will_not_stop(self, harness: Harness) -> None:
+        harness.running(SID, "/dev/pts/9", entrypoint="sdk-cli")
+        harness.live.stop_fails = True
+        await harness.service.refresh()
+        with pytest.raises(OpenError) as err:
+            await harness.service.open_or_focus(SID)
+        assert err.value.code == "take_over_failed"
         assert harness.terminal.opened == []
 
     async def test_unknown_live_state_refuses_to_open_and_keeps_last_known_state(self, harness: Harness) -> None:

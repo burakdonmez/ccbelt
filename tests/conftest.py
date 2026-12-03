@@ -125,6 +125,17 @@ class FakeLive:
     def available(self) -> bool:
         return self.is_available
 
+    stop_fails: bool = False
+    stopped: list[int] = field(default_factory=list)
+
+    def stop(self, procs: list[LiveProcess], timeout: float) -> bool:
+        if self.stop_fails:
+            return False
+        pids = {p.pid for p in procs}
+        self.stopped.extend(sorted(pids))
+        self.procs = [p for p in self.procs if p.pid not in pids]
+        return True
+
 
 @dataclass
 class FakeTerminal:

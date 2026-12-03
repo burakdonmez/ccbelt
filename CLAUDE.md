@@ -118,7 +118,9 @@ and `.claude-<name>` -> <Name>. Resuming a session from a non-default root runs
 `sessions/<pid>.json` -> pid -> controlling TTY (Linux: `/proc/<pid>/stat` read fresh; else psutil; start time verified against `procStart`)
 -> terminal tab with the same tty (iTerm2's `tty` variable, or `tty_name` from
 `wezterm cli list`). Live sessions whose TTY is not in the terminal (other terminals, `bg` jobs,
-tmux) are "running elsewhere" and are not resumed.
+tmux) are "running elsewhere" and are not resumed. Exception: a headless Remote Control child
+(`entrypoint: "sdk-cli"`, a session started from the Claude app) is taken over on click when idle:
+stopped with SIGTERM, then resumed in a tab.
 
 ### ccbelt's own files (`~/Library/Application Support/ccbelt/`; Linux: `~/.local/state/ccbelt/`, config in `~/.config/ccbelt/config.toml`)
 `index.sqlite3` (rebuildable cache incl. prompt/reply text for search), `userdata.sqlite3`
@@ -286,6 +288,14 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
   majors 136-143 to `/dev/pts/<n>`; psutil stays the fallback (macOS, non-pty terminals). Before a reboot it
   had worked by luck: ccbelt had been restarted after the tabs were open. Also seen: `wezterm cli` calls that
   hit the 5 s timeout leave the AppImage's FUSE process behind (`fuse_dev_do_read`, reparented to systemd).
+- 2026-12-04: Take over sessions started from the Claude app (owner's choice over "explain only" and "ask each
+  time"). Such a session runs as a terminal-less child of `claude remote-control` (`--print --sdk-url`,
+  registry `entrypoint: "sdk-cli"`), so there is no tab to focus, and resuming it while that copy runs would put
+  two processes on one conversation. On click, if every live copy is headless and none is `busy`, ccbelt sends
+  SIGTERM, waits up to 10 s, re-reads the registry, and only then resumes it in a tab; with
+  `remoteControlAtStartup` on, the tab session shows up in the app again. Busy -> "still working" message;
+  any other "elsewhere" process is still refused. Checked first that `claude remote-control` does not respawn
+  a child stopped this way (its count drops and the registry entry goes away).
 
 ---
 
