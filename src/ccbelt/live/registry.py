@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 _START_TOLERANCE_SECONDS = 2.0
 _PROC_START_FORMAT = "%a %b %d %H:%M:%S %Y"
 _PROC = Path("/proc")
+_DEV_PTS = Path("/dev/pts")
 
 
 class LiveSource(Protocol):
@@ -60,7 +61,7 @@ def _resolve(root: Path, data: dict[str, object]) -> LiveProcess | None:
         process = psutil.Process(pid)
         with process.oneshot():
             created = process.create_time()
-            tty = process.terminal()
+            tty = _pts_tty(pid) or process.terminal()
     except psutil.NoSuchProcess:
         return None
     except psutil.Error:
@@ -97,6 +98,30 @@ def _same_start(proc_start: object, created: float, pid: int | None = None, proc
         return True
     candidates = (calendar.timegm(parsed), time.mktime(parsed))
     return any(abs(candidate - created) <= _START_TOLERANCE_SECONDS for candidate in candidates)
+
+
+def _pts_tty(pid: int) -> str | None:
+    """The /dev/pts path of the process's controlling terminal, read fresh from /proc (Linux).
+
+    psutil's terminal() maps device numbers with a /dev scan it memoizes on first use, so in a
+    long-running panel every pty opened afterwards (each new WezTerm tab) read as no terminal and its
+    session showed as running elsewhere. Returns None off Linux or for non-pty terminals.
+    """
+    try:
+        stat = (_PROC / str(pid) / "stat").read_text()
+    except OSError:
+        return None
+    fields = stat.rpartition(")")[2].split()
+    # fields[0] is field 3 (state), so field 7 (tty_nr) is fields[4].
+    if len(fields) < 5 or not fields[4].isdigit():
+        return None
+    tty_nr = int(fields[4])
+    major = (tty_nr >> 8) & 0xFFF
+    minor = (tty_nr & 0xFF) | ((tty_nr >> 12) & 0xFFF00)
+    if not 136 <= major <= 143:  # Unix98 pty slaves
+        return None
+    path = _DEV_PTS / str((major - 136) * 256 + minor)
+    return str(path) if path.exists() else None
 
 
 def _proc_start_ticks(pid: int, proc_root: Path) -> int | None:

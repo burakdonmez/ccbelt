@@ -115,7 +115,7 @@ and `.claude-<name>` -> <Name>. Resuming a session from a non-default root runs
 | hidden | no real prompt |
 
 ### Open-tab detection
-`sessions/<pid>.json` -> pid -> controlling TTY (psutil, start time verified against `procStart`)
+`sessions/<pid>.json` -> pid -> controlling TTY (Linux: `/proc/<pid>/stat` read fresh; else psutil; start time verified against `procStart`)
 -> terminal tab with the same tty (iTerm2's `tty` variable, or `tty_name` from
 `wezterm cli list`). Live sessions whose TTY is not in the terminal (other terminals, `bg` jobs,
 tmux) are "running elsewhere" and are not resumed.
@@ -278,6 +278,14 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
   `devtools.js` (loaded only when `CCBELT_DEVTOOLS` is set, never installed) opens the menu and
   screenshots it with `Shell.Screenshot`. The Wayland socket path must stay under 108 bytes, so
   the harness keeps the real `XDG_RUNTIME_DIR`. No mutter-devkit on Bazzite.
+- 2026-12-04: Bug (Linux): after a reboot, clicking a running session did nothing ("running elsewhere") for
+  every WezTerm tab opened after ccbelt started. psutil's `Process.terminal()` maps device numbers through a
+  `/dev/tty*` + `/dev/pts/*` scan that it memoizes on first use (`_psposix.get_terminal_map`), so ptys created
+  later read as no terminal. The service starts at boot, before WezTerm, so only `/dev/pts/0` was known.
+  Fix: `live/registry._pts_tty` reads `tty_nr` from `/proc/<pid>/stat` on every refresh and maps Unix98 pty
+  majors 136-143 to `/dev/pts/<n>`; psutil stays the fallback (macOS, non-pty terminals). Before a reboot it
+  had worked by luck: ccbelt had been restarted after the tabs were open. Also seen: `wezterm cli` calls that
+  hit the 5 s timeout leave the AppImage's FUSE process behind (`fuse_dev_do_read`, reparented to systemd).
 
 ---
 
@@ -304,3 +312,5 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
 - [ ] Show `waiting` (Claude needs input) as its own state in both UIs
 - [ ] Linux screenshot for the README from demo data
 - [ ] Re-verify on macOS after the terminal-neutral refactor (iTerm2 open/focus, copy)
+- [ ] Linux: `wezterm cli` timeouts leave orphaned AppImage FUSE processes; kill the process group (or call the
+      extracted binary) so nothing leaks

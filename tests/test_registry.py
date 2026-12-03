@@ -45,6 +45,13 @@ def fake_psutil(monkeypatch: pytest.MonkeyPatch) -> dict[int, tuple[float, str |
     return FakeProcess.table
 
 
+@pytest.fixture(autouse=True)
+def no_real_proc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Fake pids must never be looked up in the real /proc and /dev/pts."""
+    monkeypatch.setattr(registry, "_PROC", tmp_path / "no-proc")
+    monkeypatch.setattr(registry, "_DEV_PTS", tmp_path / "no-pts")
+
+
 def proc_start(epoch: float, utc: bool = True) -> str:
     return time.strftime("%a %b %d %H:%M:%S %Y", time.gmtime(epoch) if utc else time.localtime(epoch))
 
@@ -118,3 +125,45 @@ class TestLinuxProcStart:
 
     def test_unreadable_stat_keeps_the_record(self, tmp_path: Path) -> None:
         assert registry._same_start("297633", 0.0, 77, tmp_path)
+
+
+class TestLinuxTty:
+    """The controlling pty comes from /proc/<pid>/stat on every call, not psutil's memoized /dev map."""
+
+    @staticmethod
+    def setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pid: int, tty_nr: int) -> Path:
+        proc, pts = tmp_path / "proc", tmp_path / "pts"
+        fields = ["S", "1", "1", "1", str(tty_nr), *["0"] * 14, "297633", "0"]
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "stat").write_text(f"{pid} (claude) {' '.join(fields)}\n")
+        pts.mkdir()
+        monkeypatch.setattr(registry, "_PROC", proc)
+        monkeypatch.setattr(registry, "_DEV_PTS", pts)
+        return pts
+
+    def test_pty_opened_after_the_first_lookup_is_found(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        pts = self.setup(monkeypatch, tmp_path, 77, (136 << 8) | 3)
+        assert registry._pts_tty(77) is None
+        (pts / "3").touch()
+        assert registry._pts_tty(77) == str(pts / "3")
+
+    def test_high_pty_numbers_decode(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        pts = self.setup(monkeypatch, tmp_path, 77, (136 << 8) | (300 & 0xFF) | ((300 & ~0xFF) << 12))
+        (pts / "300").touch()
+        assert registry._pts_tty(77) == str(pts / "300")
+
+    def test_no_terminal_or_not_a_pty(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        self.setup(monkeypatch, tmp_path, 77, 0)
+        assert registry._pts_tty(77) is None
+        assert registry._pts_tty(78) is None
+
+    def test_registry_prefers_the_fresh_pty(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make_root: Callable[..., FakeRoot], fake_psutil: Any
+    ) -> None:
+        pts = self.setup(monkeypatch, tmp_path, 4242, (136 << 8) | 5)
+        (pts / "5").touch()
+        root = make_root()
+        root.live(4242, SID)
+        fake_psutil[4242] = (STARTED, None)
+        [proc] = ClaudeRegistry((root.path,)).processes()
+        assert proc.tty == str(pts / "5")
