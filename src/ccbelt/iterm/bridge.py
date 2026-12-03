@@ -5,24 +5,16 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any
 
 import iterm2
 
-from ccbelt.model import ITermSession
+from ccbelt.model import TermSession
 
 logger = logging.getLogger(__name__)
 
 TOOL_IDENTIFIER = "ccbelt.sessions"
 TOOL_DISPLAY_NAME = "Claude Sessions"
-
-
-class Terminal(Protocol):
-    async def sessions(self) -> list[ITermSession]: ...
-
-    async def open_tab(self, command: str, title: str) -> ITermSession: ...
-
-    async def focus(self, session_id: str) -> bool: ...
 
 
 class ITermBridge:
@@ -39,18 +31,18 @@ class ITermBridge:
     async def register_tool(self, url: str) -> None:
         await iterm2.tool.async_register_web_view_tool(self._connection, TOOL_DISPLAY_NAME, TOOL_IDENTIFIER, False, url)
 
-    async def sessions(self) -> list[ITermSession]:
-        found: list[ITermSession] = []
+    async def sessions(self) -> list[TermSession]:
+        found: list[TermSession] = []
         for window in self._app.windows:
             for tab in window.tabs:
                 for session in tab.all_sessions:
-                    found.append(ITermSession(session.session_id, await self._tty(session)))
+                    found.append(TermSession(session.session_id, await self._tty(session)))
         live_ids = {s.session_id for s in found}
         for stale in [sid for sid in self._tty_cache if sid not in live_ids]:
             del self._tty_cache[stale]
         return found
 
-    async def open_tab(self, command: str, title: str) -> ITermSession:
+    async def open_tab(self, command: str, title: str) -> TermSession:
         window = self._app.current_window
         if window is None:
             window = await iterm2.Window.async_create(self._connection)
@@ -68,7 +60,7 @@ class ITermBridge:
         # Typed into the user's login shell (not passed as the tab's command) so their PATH, nvm, etc.
         # load and the tab survives after `claude` exits.
         await session.async_send_text(command + "\n")
-        return ITermSession(session.session_id, await self._tty(session))
+        return TermSession(session.session_id, await self._tty(session))
 
     async def focus(self, session_id: str) -> bool:
         session = self._app.get_session_by_id(session_id)
@@ -77,6 +69,9 @@ class ITermBridge:
         await self._app.async_activate()
         await session.async_activate(select_tab=True, order_window_front=True)
         return True
+
+    async def window_hint(self, session_id: str, *, opened: bool = False) -> dict[str, Any] | None:
+        return None  # iTerm2 raises its own windows in focus().
 
     def watch_layout(self, on_change: Callable[[], None]) -> list[asyncio.Task[None]]:
         """Call `on_change` whenever sessions are created, closed or moved."""

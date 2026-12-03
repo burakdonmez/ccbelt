@@ -516,7 +516,8 @@
 
   async function copyCommand(id) {
     try {
-      await api("POST", "/api/copy", { session_id: id });
+      const result = await api("POST", "/api/copy", { session_id: id });
+      if (!result.copied) await navigator.clipboard.writeText(result.command);
       flash("Resume command copied.", "info");
     } catch (err) {
       flash(err.message);

@@ -143,24 +143,24 @@ class PanelServer:
 
     async def _open(self, request: web.Request) -> web.Response:
         async def act(body: dict[str, Any]) -> dict[str, Any]:
-            action = await self._service.open_or_focus(body.get("session_id"))
+            result = await self._service.open_or_focus(body.get("session_id"))
             self._on_action()
-            return {"action": action}
+            return {"action": result.action, "window": result.window}
 
         return await _json_action(request, act, "Could not open the session; see the log.")
 
     async def _new_chat(self, request: web.Request) -> web.Response:
         async def act(body: dict[str, Any]) -> dict[str, Any]:
-            folder = await self._service.new_session(body.get("cwd"), body.get("profile"))
+            folder, window = await self._service.new_session(body.get("cwd"), body.get("profile"))
             self._on_action()
-            return {"cwd": folder}
+            return {"cwd": folder, "window": window}
 
         return await _json_action(request, act, "Could not start a new chat; see the log.")
 
     async def _copy(self, request: web.Request) -> web.Response:
         async def act(body: dict[str, Any]) -> dict[str, Any]:
-            await self._service.copy_resume_command(body.get("session_id"))
-            return {}
+            command, copied = await self._service.copy_resume_command(body.get("session_id"))
+            return {"command": command, "copied": copied}
 
         return await _json_action(request, act, "Could not copy the command; see the log.")
 

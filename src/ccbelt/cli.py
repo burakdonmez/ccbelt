@@ -19,7 +19,9 @@ logger = logging.getLogger("ccbelt")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="ccbelt", description="Claude Code sessions in the iTerm2 Toolbelt.")
+    parser = argparse.ArgumentParser(
+        prog="ccbelt", description="Claude Code sessions in the iTerm2 Toolbelt (macOS) or GNOME + WezTerm (Linux)."
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -28,14 +30,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     index_cmd.add_argument("--all", action="store_true", help="include hidden (empty) sessions")
     index_cmd.add_argument("--db", type=Path, help="override the cache database path")
 
-    serve_cmd = sub.add_parser("serve", help="run the panel (normally started by iTerm2 via the AutoLaunch script)")
+    serve_cmd = sub.add_parser("serve", help="run the panel server (started for you by iTerm2 or systemd)")
     serve_cmd.add_argument(
-        "--preview", action="store_true", help="serve the panel without iTerm2, for UI work in a browser"
+        "--preview", action="store_true", help="serve the panel without a terminal, for UI work in a browser"
     )
-    install_cmd = sub.add_parser("install", help="set up iTerm2 to run the panel, and start it")
+    install_cmd = sub.add_parser(
+        "install", help="set ccbelt up (iTerm2 on macOS, GNOME + systemd on Linux) and start it"
+    )
     install_cmd.add_argument("-y", "--yes", action="store_true", help="enable iTerm2's Python API without asking")
     sub.add_parser("restart", help="restart the panel (after an upgrade, for example)")
-    uninstall_cmd = sub.add_parser("uninstall", help="stop the panel and remove the AutoLaunch script")
+    uninstall_cmd = sub.add_parser("uninstall", help="stop ccbelt and remove what `install` added")
     uninstall_cmd.add_argument("--purge", action="store_true", help="also delete ccbelt's cache and logs")
     sub.add_parser("doctor", help="check that everything ccbelt needs is in place")
 
@@ -53,6 +57,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             serve(config)
         return 0
+    if sys.platform != "darwin" and args.command in ("install", "restart", "uninstall", "doctor"):
+        return _linux_command(args.command, config, purge=getattr(args, "purge", False))
     if args.command == "install":
         return _cmd_install(assume_yes=args.yes)
     if args.command == "restart":
@@ -143,8 +149,53 @@ def _cmd_uninstall(config: Config, *, purge: bool) -> int:
     return 0
 
 
+def _linux_command(command: str, config: Config, *, purge: bool) -> int:
+    from ccbelt import install_linux
+
+    out = sys.stdout
+    if command == "install":
+        try:
+            done = install_linux.install()
+        except FileExistsError as exc:
+            sys.stderr.write(f"{exc}\n")
+            return 1
+        out.write(f"Installed the GNOME Shell extension: {done.extension}\n")
+        out.write(f"Installed the systemd user service: {done.unit}\n")
+        out.write(
+            "The service is running.\n" if done.service_started else "The service did not start; see `ccbelt doctor`.\n"
+        )
+        if done.extension_loaded:
+            out.write("\nccbelt is ready: click its icon in the top bar.\n")
+        else:
+            out.write(
+                "\nLog out and back in once so GNOME loads the extension. Its icon then appears in the top bar.\n"
+            )
+        out.write("Run `ccbelt doctor` if something looks wrong.\n")
+        return 0 if done.service_started else 1
+    if command == "restart":
+        if install_linux.restart():
+            out.write("Restarted ccbelt.\n")
+            return 0
+        sys.stderr.write("Couldn't restart ccbelt. Run `ccbelt install`, or see `journalctl --user -u ccbelt`.\n")
+        return 1
+    if command == "uninstall":
+        removed = install_linux.uninstall(config, purge=purge)
+        for path in removed:
+            out.write(f"Removed {path}\n")
+        if not removed:
+            out.write("Nothing to remove.\n")
+        if not purge and config.state_dir.exists():
+            out.write(f"Kept the cache in {config.state_dir} (use --purge to delete it).\n")
+        out.write("Claude Code's own files and settings were never modified.\n")
+        return 0
+    return _print_checks(install_linux.doctor(config))
+
+
 def _cmd_doctor(config: Config) -> int:
-    checks = install.doctor(config)
+    return _print_checks(install.doctor(config))
+
+
+def _print_checks(checks: list[install.Check]) -> int:
     for check in checks:
         mark = "ok  " if check.ok else "FAIL"
         detail = f" ({check.detail})" if check.detail else ""

@@ -1,0 +1,68 @@
+/* Neutral overlays (mid-gray with alpha) so the menu reads well in both the dark and light Shell styles. */
+
+.ccbelt-count { padding-left: 4px; font-feature-settings: "tnum"; }
+.ccbelt-busy .system-status-icon { color: #f6d32d; }
+
+.ccbelt-item { padding: 0; }
+.ccbelt-item:hover, .ccbelt-item:focus { background-color: transparent; }
+.ccbelt-root { width: 440px; spacing: 6px; padding: 4px 6px; }
+
+.ccbelt-header { spacing: 6px; }
+.ccbelt-search { min-height: 32px; border-radius: 8px; }
+.ccbelt-new-button { width: 40px; border-radius: 8px; background-color: rgba(127, 127, 127, 0.16); }
+.ccbelt-new-button:hover, .ccbelt-new-button:focus { background-color: rgba(127, 127, 127, 0.3); }
+
+.ccbelt-filters { spacing: 6px; }
+.ccbelt-chip, .ccbelt-select {
+  padding: 3px 10px; border-radius: 99px; font-size: 0.9em;
+  background-color: rgba(127, 127, 127, 0.14);
+}
+.ccbelt-chip:hover, .ccbelt-select:hover, .ccbelt-chip:focus, .ccbelt-select:focus {
+  background-color: rgba(127, 127, 127, 0.28);
+}
+.ccbelt-chip:checked { background-color: #3584e4; color: #ffffff; }
+
+.ccbelt-project-list { spacing: 2px; padding: 4px; border-radius: 8px; background-color: rgba(127, 127, 127, 0.1); }
+.ccbelt-project { padding: 4px 8px; border-radius: 6px; text-align: left; }
+.ccbelt-project:hover, .ccbelt-project:focus { background-color: rgba(127, 127, 127, 0.25); }
+
+.ccbelt-message { padding: 6px 8px; border-radius: 8px; font-size: 0.9em; background-color: rgba(127, 127, 127, 0.14); }
+.ccbelt-message.error { background-color: rgba(224, 27, 36, 0.25); }
+.ccbelt-message.warning { background-color: rgba(246, 211, 45, 0.2); }
+
+.ccbelt-scroll { max-height: 560px; }
+.ccbelt-list { spacing: 1px; }
+.ccbelt-group { padding: 8px 6px 2px; font-size: 0.75em; font-weight: bold; color: #9a9996; }
+.ccbelt-empty { padding: 16px 6px; color: #9a9996; }
+
+.ccbelt-row { spacing: 2px; }
+.ccbelt-row-main { padding: 5px 6px; border-radius: 8px; text-align: left; }
+.ccbelt-row-main:hover, .ccbelt-row-main:focus { background-color: rgba(127, 127, 127, 0.2); }
+.ccbelt-line1 { spacing: 7px; }
+.ccbelt-name { font-weight: bold; }
+.ccbelt-meta { padding-left: 15px; font-size: 0.85em; color: #9a9996; }
+.ccbelt-claude-name { padding-left: 15px; font-size: 0.8em; color: #9a9996; }
+
+.ccbelt-dot { width: 8px; height: 8px; border-radius: 4px; border: 1px solid #9a9996; }
+.ccbelt-dot.open { background-color: #33d17a; border-color: #33d17a; }
+.ccbelt-dot.elsewhere { border-color: #f6d32d; }
+
+.ccbelt-badge { padding: 0 6px; border-radius: 4px; font-size: 0.75em; font-weight: bold; }
+.ccbelt-badge.p0 { background-color: rgba(53, 132, 228, 0.3); }
+.ccbelt-badge.p1 { background-color: rgba(145, 65, 172, 0.35); }
+.ccbelt-badge.p2 { background-color: rgba(46, 194, 126, 0.3); }
+.ccbelt-badge.p3 { background-color: rgba(230, 97, 0, 0.3); }
+
+.ccbelt-icon-button { min-width: 28px; border-radius: 8px; color: #9a9996; }
+.ccbelt-icon-button:hover, .ccbelt-icon-button:focus { background-color: rgba(127, 127, 127, 0.2); }
+.ccbelt-icon-button.on { color: #f6d32d; }
+
+.ccbelt-form { spacing: 6px; padding: 8px; border-radius: 10px; background-color: rgba(127, 127, 127, 0.1); }
+.ccbelt-form-title { font-weight: bold; }
+.ccbelt-folder-chips { spacing: 1px; }
+.ccbelt-profiles { spacing: 6px; }
+.ccbelt-form-actions { spacing: 6px; }
+.ccbelt-primary { padding: 3px 14px; border-radius: 99px; background-color: #3584e4; color: #ffffff; }
+.ccbelt-primary:hover, .ccbelt-primary:focus { background-color: #1c71d8; }
+
+.ccbelt-footer { padding: 2px 6px; font-size: 0.8em; color: #9a9996; }

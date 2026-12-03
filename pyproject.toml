@@ -1,18 +1,20 @@
 [project]
 name = "ccbelt"
-version = "0.1.0"
-description = "All your Claude Code sessions in an iTerm2 side panel: search them, resume them, jump to their tab."
+version = "0.2.0"
+description = "All your Claude Code sessions in one list (iTerm2 on macOS, GNOME + WezTerm on Linux): search them, resume them, jump to their tab."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 authors = [{ name = "ccbelt contributors" }]
 classifiers = [
     "Environment :: MacOS X",
+    "Environment :: X11 Applications :: Gnome",
     "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
 ]
 dependencies = [
-    "iterm2>=2.7",
+    "iterm2>=2.7; sys_platform == 'darwin'",
     "aiohttp>=3.9",
     "psutil>=5.9",
 ]

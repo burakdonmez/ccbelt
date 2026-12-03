@@ -62,7 +62,9 @@ class LiveProcess:
 
 
 @dataclass(frozen=True, slots=True)
-class ITermSession:
+class TermSession:
+    """A tab or pane in the terminal app, identified by the terminal's own id."""
+
     session_id: str
     tty: str | None
 

@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 # procStart has one-second resolution; psutil's create_time is exact.
 _START_TOLERANCE_SECONDS = 2.0
 _PROC_START_FORMAT = "%a %b %d %H:%M:%S %Y"
+_PROC = Path("/proc")
 
 
 class LiveSource(Protocol):
@@ -65,7 +66,7 @@ def _resolve(root: Path, data: dict[str, object]) -> LiveProcess | None:
     except psutil.Error:
         logger.debug("cannot inspect pid %d", pid, exc_info=True)
         created, tty = None, None
-    if created is not None and not _same_start(data.get("procStart"), created):
+    if created is not None and not _same_start(data.get("procStart"), created, pid):
         # The pid was reused by an unrelated process after Claude exited without cleanup.
         return None
     return LiveProcess(
@@ -78,12 +79,16 @@ def _resolve(root: Path, data: dict[str, object]) -> LiveProcess | None:
     )
 
 
-def _same_start(proc_start: object, created: float) -> bool:
+def _same_start(proc_start: object, created: float, pid: int | None = None, proc_root: Path = _PROC) -> bool:
     """Whether Claude's recorded start time matches the process now holding the pid.
 
-    Observed in UTC on this machine; ChatBrain also accepts local time, so both readings are tried.
+    macOS: a date, observed in UTC; ChatBrain also accepts local time, so both readings are tried.
+    Linux: a bare number, the start time in clock ticks from /proc/<pid>/stat, compared exactly.
     A record that cannot be verified (field missing or unparseable) is kept rather than dropped.
     """
+    if isinstance(proc_start, str) and proc_start.isdigit():
+        ticks = _proc_start_ticks(pid, proc_root) if pid is not None else None
+        return ticks is None or ticks == int(proc_start)
     if not isinstance(proc_start, str):
         return True
     try:
@@ -92,6 +97,17 @@ def _same_start(proc_start: object, created: float) -> bool:
         return True
     candidates = (calendar.timegm(parsed), time.mktime(parsed))
     return any(abs(candidate - created) <= _START_TOLERANCE_SECONDS for candidate in candidates)
+
+
+def _proc_start_ticks(pid: int, proc_root: Path) -> int | None:
+    """Field 22 of /proc/<pid>/stat. The command name (field 2) may contain spaces and parens."""
+    try:
+        stat = (proc_root / str(pid) / "stat").read_text()
+    except OSError:
+        return None
+    fields = stat.rpartition(")")[2].split()
+    # fields[0] is field 3 (state), so field 22 is fields[19].
+    return int(fields[19]) if len(fields) > 19 and fields[19].isdigit() else None
 
 
 def _read_entries(directory: Path) -> list[dict[str, object]]:

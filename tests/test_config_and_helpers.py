@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ccbelt.config import default_profile_label, discover_roots, load_config
+from ccbelt.config import default_config_file, default_profile_label, default_state_dir, discover_roots, load_config
 from ccbelt.model import SessionInfo
 from ccbelt.projects import project_labels
 from ccbelt.retention import DAY_SECONDS, Retention
@@ -47,18 +47,38 @@ class TestConfig:
         old_home = os.environ.get("HOME")
         os.environ["HOME"] = str(home)
         try:
-            config = load_config(home=home, env={})
+            config = load_config(home=home, env={}, platform="darwin")
         finally:
             if old_home is not None:
                 os.environ["HOME"] = old_home
         assert list(config.profiles().values()) == ["Work", "Personal"]
+
+    def test_linux_uses_xdg_dirs(self, tmp_path: Path) -> None:
+        home = tmp_path / "home"
+        assert default_state_dir(home, {}, "linux") == home / ".local" / "state" / "ccbelt"
+        assert default_config_file(home, {}, "linux") == home / ".config" / "ccbelt" / "config.toml"
+        env = {"XDG_STATE_HOME": "/x/state", "XDG_CONFIG_HOME": "relative/is/ignored"}
+        assert default_state_dir(home, env, "linux") == Path("/x/state/ccbelt")
+        assert default_config_file(home, env, "linux") == home / ".config" / "ccbelt" / "config.toml"
+
+    def test_linux_reads_config_toml_from_xdg_config(self, tmp_path: Path) -> None:
+        home = make_home(tmp_path, ".claude", ".claude-personal")
+        conf = home / ".config" / "ccbelt"
+        conf.mkdir(parents=True)
+        (conf / "config.toml").write_text(
+            'wezterm_path = "~/apps/wezterm"\n[profile_names]\n"~/.claude-personal" = "Mine"\n'
+        )
+        config = load_config(home=home, env={}, platform="linux")
+        assert config.state_dir == home / ".local" / "state" / "ccbelt"
+        assert list(config.profiles().values()) == ["Default", "Mine"]
+        assert config.wezterm_path == "~/apps/wezterm"
 
     def test_a_broken_config_file_is_ignored(self, tmp_path: Path) -> None:
         home = make_home(tmp_path, ".claude")
         state = home / "Library" / "Application Support" / "ccbelt"
         state.mkdir(parents=True)
         (state / "config.toml").write_text("this is [not toml")
-        assert len(load_config(home=home, env={}).roots) == 1
+        assert len(load_config(home=home, env={}, platform="darwin").roots) == 1
 
 
 class TestProjectLabels:

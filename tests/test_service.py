@@ -8,7 +8,7 @@ from conftest import FakeLive, FakeRoot, FakeTerminal, assistant, usage, user
 
 from ccbelt.indexer.scanner import Scanner
 from ccbelt.indexer.store import Store
-from ccbelt.model import ITermSession, LiveProcess
+from ccbelt.model import LiveProcess, TermSession
 from ccbelt.service import OpenError, SessionService, build_new_command, build_resume_command
 from ccbelt.userdata import UserData
 
@@ -50,7 +50,7 @@ def harness(make_root: Callable[..., FakeRoot], tmp_path: Path) -> Harness:
 class TestOpenOrFocus:
     async def test_a_closed_session_opens_in_a_new_tab_under_its_profile(self, harness: Harness) -> None:
         await harness.service.refresh()
-        assert await harness.service.open_or_focus(OTHER) == "opened"
+        assert (await harness.service.open_or_focus(OTHER)).action == "opened"
         command, title = harness.terminal.opened[0]
         assert "CLAUDE_CONFIG_DIR=" in command and ".claude-personal" in command
         assert command.endswith(f"claude --resume {OTHER}")
@@ -62,18 +62,18 @@ class TestOpenOrFocus:
         assert "CLAUDE_CONFIG_DIR" not in harness.terminal.opened[0][0]
 
     async def test_a_session_open_in_iterm_is_focused_not_reopened(self, harness: Harness) -> None:
-        harness.terminal.tabs.append(ITermSession("tab-1", "/dev/ttys005"))
+        harness.terminal.tabs.append(TermSession("tab-1", "/dev/ttys005"))
         harness.running(SID, "/dev/ttys005")
         await harness.service.refresh()
         assert harness.row(SID)["state"] == "open"
-        assert await harness.service.open_or_focus(SID) == "focused"
+        assert (await harness.service.open_or_focus(SID)).action == "focused"
         assert harness.terminal.focused == ["tab-1"]
         assert harness.terminal.opened == []
 
     async def test_a_second_click_before_claude_registers_focuses_the_new_tab(self, harness: Harness) -> None:
         await harness.service.refresh()
-        assert await harness.service.open_or_focus(SID) == "opened"
-        assert await harness.service.open_or_focus(SID) == "focused"
+        assert (await harness.service.open_or_focus(SID)).action == "opened"
+        assert (await harness.service.open_or_focus(SID)).action == "focused"
         assert len(harness.terminal.opened) == 1
 
     async def test_a_session_running_outside_iterm_is_refused(self, harness: Harness) -> None:
@@ -86,7 +86,7 @@ class TestOpenOrFocus:
         assert harness.terminal.opened == []
 
     async def test_unknown_live_state_refuses_to_open_and_keeps_last_known_state(self, harness: Harness) -> None:
-        harness.terminal.tabs.append(ITermSession("tab-1", "/dev/ttys005"))
+        harness.terminal.tabs.append(TermSession("tab-1", "/dev/ttys005"))
         harness.running(SID, "/dev/ttys005")
         await harness.service.refresh()
         harness.live.fail = True
@@ -114,7 +114,7 @@ class TestOpenOrFocus:
 
 class TestNewSession:
     async def test_starts_in_a_folder_under_the_chosen_profile(self, harness: Harness, tmp_path: Path) -> None:
-        folder = await harness.service.new_session(str(tmp_path / "proj"), str(harness.roots[1].path))
+        folder, _ = await harness.service.new_session(str(tmp_path / "proj"), str(harness.roots[1].path))
         command, title = harness.terminal.opened[0]
         assert folder == str(tmp_path / "proj")
         assert command.endswith(" claude") and ".claude-personal" in command

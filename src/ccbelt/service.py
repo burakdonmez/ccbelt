@@ -1,4 +1,4 @@
-"""Joins the transcript index, live Claude processes, iTerm2 and user data into what the panel shows."""
+"""Joins the transcript index, live Claude processes, the terminal and user data into what the panel shows."""
 
 from __future__ import annotations
 
@@ -9,15 +9,15 @@ import os
 import shlex
 import time
 import unicodedata
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ccbelt.indexer.parser import parse_timestamp
 from ccbelt.indexer.scanner import Scanner
-from ccbelt.iterm.bridge import Terminal
 from ccbelt.live.registry import LiveSource
-from ccbelt.model import ITermSession, LiveProcess, OpenState, SessionInfo, is_valid_session_id
+from ccbelt.model import LiveProcess, OpenState, SessionInfo, TermSession, is_valid_session_id
 from ccbelt.pricing import (
     CACHE_READ,
     CACHE_WRITE_1H,
@@ -33,6 +33,7 @@ from ccbelt.pricing import (
 from ccbelt.projects import project_labels
 from ccbelt.retention import Retention
 from ccbelt.summary import summarize
+from ccbelt.terminal import Terminal
 from ccbelt.userdata import UserData
 
 logger = logging.getLogger(__name__)
@@ -49,9 +50,18 @@ class OpenError(Exception):
         self.message = message
 
 
+Clipboard = Callable[[str], Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class OpenResult:
+    action: str  # "focused" or "opened"
+    window: dict[str, Any] | None = None
+
+
 @dataclass(slots=True)
 class _Pending:
-    iterm_session_id: str
+    term_session_id: str
     tty: str | None
     created: float
 
@@ -66,6 +76,7 @@ class SessionService:
         default_root: Path,
         profiles: dict[Path, str] | None = None,
         retention: Retention | None = None,
+        clipboard: Clipboard | None = None,
     ) -> None:
         self._scanner = scanner
         self._live = live
@@ -74,12 +85,13 @@ class SessionService:
         self._default_root = default_root
         self._profiles = profiles or {default_root: "Default"}
         self._retention = retention or Retention()
+        self._clipboard = clipboard
         self._open_lock = asyncio.Lock()
         self._pending: dict[str, _Pending] = {}
         self._live_by_session: dict[str, list[LiveProcess]] = {}
         self._live_failed = False
-        self._iterm_by_tty: dict[str, str] = {}
-        self._iterm_ids: set[str] = set()
+        self._term_by_tty: dict[str, str] = {}
+        self._term_ids: set[str] = set()
         self._snapshot: dict[str, Any] = {"sessions": [], "projects": [], "warnings": []}
         self._snapshot_json = ""
 
@@ -103,20 +115,20 @@ class SessionService:
 
     # Actions
 
-    async def open_or_focus(self, session_id: object) -> str:
-        """Focus the tab running the session, or resume it in a new tab. Returns "focused" or "opened"."""
+    async def open_or_focus(self, session_id: object) -> OpenResult:
+        """Focus the tab running the session, or resume it in a new tab."""
         info = self._require(session_id)
         async with self._open_lock:
             await self._refresh_live()
-            state, iterm_id = self._state_for(info.session_id)
-            if state is OpenState.OPEN and iterm_id is not None:
-                if await self._terminal.focus(iterm_id):
-                    return "focused"
+            state, term_id = self._state_for(info.session_id)
+            if state is OpenState.OPEN and term_id is not None:
+                if await self._terminal.focus(term_id):
+                    return OpenResult("focused", await self._terminal.window_hint(term_id))
                 self._pending.pop(info.session_id, None)
             if state is OpenState.ELSEWHERE:
                 raise OpenError(
                     "running_elsewhere",
-                    "This session is running outside iTerm2 (another terminal or a background job).",
+                    "This session is running somewhere else (another terminal window or app, or a background job).",
                 )
             if self._live_failed:
                 raise OpenError("live_unknown", "Can't tell right now whether this session is already running.")
@@ -125,24 +137,35 @@ class SessionService:
                 build_resume_command(info, self._default_root), _tab_title(self._display_name(info))
             )
             self._pending[info.session_id] = _Pending(opened.session_id, opened.tty, time.monotonic())
-            self._iterm_ids.add(opened.session_id)
-            return "opened"
+            self._term_ids.add(opened.session_id)
+            return OpenResult("opened", await self._terminal.window_hint(opened.session_id, opened=True))
 
-    async def new_session(self, cwd: object, profile: object) -> str:
-        """Open a tab in `cwd` and start a fresh `claude` under the chosen profile. Returns the folder used."""
+    async def new_session(self, cwd: object, profile: object) -> tuple[str, dict[str, Any] | None]:
+        """Open a tab in `cwd` and start a fresh `claude` under the chosen profile.
+
+        Returns the folder used and the new tab's window hint.
+        """
         root = next((r for r in self._profiles if str(r) == profile), None)
         if root is None:
             raise OpenError("bad_profile", "Unknown profile.")
         folder = _resolve_folder(cwd)
         title = _tab_title(Path(folder).name or folder)
-        await self._terminal.open_tab(build_new_command(folder, root, self._default_root), title)
-        return folder
+        opened = await self._terminal.open_tab(build_new_command(folder, root, self._default_root), title)
+        return folder, await self._terminal.window_hint(opened.session_id, opened=True)
 
-    async def copy_resume_command(self, session_id: object) -> None:
+    async def copy_resume_command(self, session_id: object) -> tuple[str, bool]:
+        """The resume command, and whether it was put on the clipboard here.
+
+        Without a clipboard (Linux) the client copies it: the GNOME extension can, a service can't reliably.
+        """
         info = self._require(session_id)
+        if not info.cwd:
+            raise OpenError("cwd_missing", "This session has no folder to resume in.")
         command = build_resume_command(info, self._default_root)
-        proc = await asyncio.create_subprocess_exec("/usr/bin/pbcopy", stdin=asyncio.subprocess.PIPE)
-        await proc.communicate(command.encode())
+        if self._clipboard is None:
+            return command, False
+        await self._clipboard(command)
+        return command, True
 
     def set_favorite(self, session_id: object, value: object) -> None:
         info = self._require(session_id)
@@ -220,9 +243,9 @@ class SessionService:
         return info
 
     async def _refresh_live(self) -> None:
-        iterm_sessions = await self._terminal.sessions()
-        self._iterm_by_tty = {s.tty: s.session_id for s in iterm_sessions if s.tty}
-        self._iterm_ids = {s.session_id for s in iterm_sessions}
+        term_sessions = await self._terminal.sessions()
+        self._term_by_tty = {s.tty: s.session_id for s in term_sessions if s.tty}
+        self._term_ids = {s.session_id for s in term_sessions}
         try:
             processes = await asyncio.to_thread(self._live.processes)
         except Exception:
@@ -233,25 +256,25 @@ class SessionService:
         else:
             self._live_by_session = _index_live(processes)
             self._live_failed = False
-        self._expire_pending(iterm_sessions)
+        self._expire_pending(term_sessions)
 
-    def _expire_pending(self, iterm_sessions: list[ITermSession]) -> None:
+    def _expire_pending(self, term_sessions: list[TermSession]) -> None:
         now = time.monotonic()
-        live_ids = {s.session_id for s in iterm_sessions}
+        live_ids = {s.session_id for s in term_sessions}
         for session_id, pending in list(self._pending.items()):
             procs = self._live_by_session.get(session_id, [])
             confirmed = pending.tty is not None and any(p.tty == pending.tty for p in procs)
-            if confirmed or pending.iterm_session_id not in live_ids or now - pending.created > PENDING_TTL_SECONDS:
+            if confirmed or pending.term_session_id not in live_ids or now - pending.created > PENDING_TTL_SECONDS:
                 del self._pending[session_id]
 
     def _state_for(self, session_id: str) -> tuple[OpenState, str | None]:
         procs = self._live_by_session.get(session_id, [])
         for proc in procs:
-            if proc.tty is not None and proc.tty in self._iterm_by_tty:
-                return OpenState.OPEN, self._iterm_by_tty[proc.tty]
+            if proc.tty is not None and proc.tty in self._term_by_tty:
+                return OpenState.OPEN, self._term_by_tty[proc.tty]
         pending = self._pending.get(session_id)
-        if pending is not None and pending.iterm_session_id in self._iterm_ids:
-            return OpenState.OPEN, pending.iterm_session_id
+        if pending is not None and pending.term_session_id in self._term_ids:
+            return OpenState.OPEN, pending.term_session_id
         if procs:
             return OpenState.ELSEWHERE, None
         return OpenState.CLOSED, None

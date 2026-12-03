@@ -91,6 +91,7 @@ class TestApi:
     async def test_open_search_detail_and_rename(self, client: Client) -> None:
         status, body = await client.request("POST", "/api/open", json={"session_id": SID})
         assert (status, body["action"]) == (200, "opened")
+        assert body["window"] == {"tab": "iterm-1"}  # the terminal's hint, for the GNOME extension
         assert client.terminal.opened[0][0].endswith(f"claude --resume {SID}")
 
         assert (await client.request("GET", "/api/search?q=worker"))[1]["ids"] == [SID]
@@ -99,6 +100,12 @@ class TestApi:
 
         status, body = await client.request("POST", "/api/rename", json={"session_id": SID, "name": "Worker"})
         assert body["name"] == "Worker"
+
+    async def test_copy_returns_the_command_when_the_server_has_no_clipboard(self, client: Client) -> None:
+        status, body = await client.request("POST", "/api/copy", json={"session_id": SID})
+        assert status == 200
+        assert body["copied"] is False
+        assert body["command"].endswith(f"claude --resume {SID}")
 
     async def test_errors_are_json_with_a_message(self, client: Client) -> None:
         status, body = await client.request("POST", "/api/open", json={"session_id": "nope"})

@@ -1,4 +1,7 @@
-"""`install`, `uninstall` and `doctor`. ccbelt never edits Claude's settings; it only adds one AutoLaunch file."""
+"""macOS `install`, `uninstall` and `doctor`, plus the checks Linux shares.
+
+ccbelt never edits Claude's settings; on macOS it only adds one AutoLaunch file.
+"""
 
 from __future__ import annotations
 
@@ -144,6 +147,14 @@ class Check:
 
 def doctor(config: Config, home: Path | None = None) -> list[Check]:
     checks = [_check_iterm_version(), _check_api_enabled(), _check_shim(home)]
+    checks += root_checks(config)
+    checks.append(check_claude_on_path())
+    checks.append(check_server(config, "Restart iTerm2 (or run `ccbelt serve`)."))
+    return checks
+
+
+def root_checks(config: Config) -> list[Check]:
+    checks: list[Check] = []
     if not config.roots:
         checks.append(Check(False, "Claude config roots", "none found", "Run Claude Code at least once."))
     for root in config.roots:
@@ -158,8 +169,6 @@ def doctor(config: Config, home: Path | None = None) -> list[Check]:
                 "" if registry else "Open-tab detection needs a recent Claude Code version.",
             )
         )
-    checks.append(_check_claude_on_path())
-    checks.append(_check_server(config))
     return checks
 
 
@@ -193,7 +202,7 @@ def _check_shim(home: Path | None) -> Check:
     return Check(True, "AutoLaunch script", str(path))
 
 
-def _check_claude_on_path() -> Check:
+def check_claude_on_path() -> Check:
     shell = os.environ.get("SHELL", "/bin/zsh")
     found = _run([shell, "-l", "-i", "-c", "command -v claude"], timeout=15).strip().splitlines()
     path = found[-1] if found else ""
@@ -202,11 +211,11 @@ def _check_claude_on_path() -> Check:
     return Check(ok, "`claude` on login-shell PATH", path or "not found", hint)
 
 
-def _check_server(config: Config) -> Check:
+def check_server(config: Config, hint: str) -> Check:
     try:
         url = config.url_path.read_text(encoding="utf-8").strip()
     except OSError:
-        return Check(False, "Panel server running", "not running", "Restart iTerm2 (or run `ccbelt serve`).")
+        return Check(False, "Panel server running", "not running", hint)
     base, _, token = url.partition("/?t=")
     request = urllib.request.Request(f"{base}/api/sessions", headers={"X-Ccbelt-Token": token})  # noqa: S310
     try:
@@ -214,7 +223,9 @@ def _check_server(config: Config) -> Check:
             ok = response.status == 200
     except OSError:
         ok = False
-    return Check(ok, "Panel server running", base if ok else "stale URL file; server not responding")
+    return Check(
+        ok, "Panel server running", base if ok else "stale URL file; server not responding", "" if ok else hint
+    )
 
 
 def _run(cmd: list[str], timeout: float = 5) -> str:

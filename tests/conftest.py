@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from ccbelt.model import ITermSession, LiveProcess
+from ccbelt.model import LiveProcess, TermSession
 
 TS = "2026-11-20T10:{:02d}:00.000Z"
 
@@ -128,19 +128,19 @@ class FakeLive:
 
 @dataclass
 class FakeTerminal:
-    """Stands in for iTerm2: a list of sessions with ttys; records what it was asked to do."""
+    """Stands in for the terminal: a list of sessions with ttys; records what it was asked to do."""
 
-    tabs: list[ITermSession] = field(default_factory=list)
+    tabs: list[TermSession] = field(default_factory=list)
     opened: list[tuple[str, str]] = field(default_factory=list)
     focused: list[str] = field(default_factory=list)
     next_tty: int = 100
 
-    async def sessions(self) -> list[ITermSession]:
+    async def sessions(self) -> list[TermSession]:
         return list(self.tabs)
 
-    async def open_tab(self, command: str, title: str) -> ITermSession:
+    async def open_tab(self, command: str, title: str) -> TermSession:
         self.opened.append((command, title))
-        session = ITermSession(f"iterm-{len(self.opened)}", f"/dev/ttys{self.next_tty}")
+        session = TermSession(f"iterm-{len(self.opened)}", f"/dev/ttys{self.next_tty}")
         self.next_tty += 1
         self.tabs.append(session)
         return session
@@ -150,3 +150,6 @@ class FakeTerminal:
             self.focused.append(session_id)
             return True
         return False
+
+    async def window_hint(self, session_id: str, *, opened: bool = False) -> dict[str, Any] | None:
+        return {"tab": session_id}

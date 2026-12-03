@@ -3,6 +3,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, ClassVar
 
 import psutil
@@ -96,3 +97,24 @@ class TestClaudeRegistry:
         assert not ClaudeRegistry((root.path,)).available()
         (root.path / "sessions").mkdir()
         assert ClaudeRegistry((root.path,)).available()
+
+
+class TestLinuxProcStart:
+    """On Linux Claude writes procStart as the clock-tick start time from /proc/<pid>/stat."""
+
+    @staticmethod
+    def write_stat(proc: Path, pid: int, start_ticks: int, comm: str = "claude") -> None:
+        fields = ["S", "1", "1", "1", "34816", *["0"] * 14, str(start_ticks), "0"]
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "stat").write_text(f"{pid} ({comm}) {' '.join(fields)}\n")
+
+    def test_matching_ticks_are_the_same_process(self, tmp_path: Path) -> None:
+        self.write_stat(tmp_path, 77, 297633, comm="weird ) name")
+        assert registry._same_start("297633", 0.0, 77, tmp_path)
+
+    def test_different_ticks_mean_a_reused_pid(self, tmp_path: Path) -> None:
+        self.write_stat(tmp_path, 77, 500000)
+        assert not registry._same_start("297633", 0.0, 77, tmp_path)
+
+    def test_unreadable_stat_keeps_the_record(self, tmp_path: Path) -> None:
+        assert registry._same_start("297633", 0.0, 77, tmp_path)

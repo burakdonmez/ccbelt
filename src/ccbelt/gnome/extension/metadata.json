@@ -1,0 +1,8 @@
+{
+  "uuid": "ccbelt@burakdonmez.github.io",
+  "name": "ccbelt",
+  "description": "All your Claude Code sessions in the top bar: search them, resume them in WezTerm, jump to their tab. Needs the ccbelt service (github.com/burakdonmez/ccbelt).",
+  "shell-version": ["50", "51"],
+  "url": "https://github.com/burakdonmez/ccbelt",
+  "version-name": "0.2.0"
+}
