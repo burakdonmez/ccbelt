@@ -7,6 +7,14 @@ import SwiftUI
 struct CCBeltApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
+    init() {
+        // `ccbelt uninstall` runs this: only the app itself can remove its login item.
+        if CommandLine.arguments.contains("--unregister-login") {
+            try? SMAppService.mainApp.unregister()
+            exit(0)
+        }
+    }
+
     var body: some Scene {
         MenuBarExtra {
             PanelView(model: delegate.model)
@@ -23,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Permissions.enableLaunchAtLoginOnce()
         model.start()
     }
 }
@@ -59,6 +68,14 @@ enum Permissions {
 
     private static func open(_ url: String) {
         if let url = URL(string: url) { NSWorkspace.shared.open(url) }
+    }
+
+    /// On by default, once: after that the user's choice in Settings stands.
+    static func enableLaunchAtLoginOnce() {
+        let key = "launchAtLoginConfigured"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        try? setLaunchAtLogin(true)
     }
 
     static var launchesAtLogin: Bool { SMAppService.mainApp.status == .enabled }

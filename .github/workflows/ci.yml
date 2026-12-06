@@ -39,5 +39,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - run: uv sync --group dev
       - run: swift --version
-      - run: swift build -c release --package-path src/ccbelt/macos/app
+      # Builds ccbelt.app the way `ccbelt install` does, launches it and checks it runs its backend.
+      - run: uv run python tests/macos_smoke.py
+      - if: failure()
+        run: cat "$HOME/Library/Application Support/ccbelt/app-build/build.log" "$HOME/Library/Application Support/ccbelt/ccbelt.log" || true

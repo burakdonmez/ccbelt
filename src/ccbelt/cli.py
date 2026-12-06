@@ -20,7 +20,8 @@ logger = logging.getLogger("ccbelt")
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="ccbelt", description="Claude Code sessions in the iTerm2 Toolbelt (macOS) or GNOME + WezTerm (Linux)."
+        prog="ccbelt",
+        description="Claude Code sessions in the menu bar with Terminal or iTerm2 (macOS), or GNOME + WezTerm (Linux).",
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -37,9 +38,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve_cmd.add_argument("--menubar", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("toolbelt", help=argparse.SUPPRESS)
     install_cmd = sub.add_parser(
-        "install", help="set ccbelt up (iTerm2 on macOS, GNOME + systemd on Linux) and start it"
+        "install", help="set ccbelt up (menu bar app on macOS, GNOME + systemd on Linux) and start it"
     )
-    install_cmd.add_argument("-y", "--yes", action="store_true", help="enable iTerm2's Python API without asking")
+    install_cmd.add_argument(
+        "-y", "--yes", action="store_true", help="macOS: also add the iTerm2 Toolbelt view, without asking"
+    )
     sub.add_parser("restart", help="restart the panel (after an upgrade, for example)")
     uninstall_cmd = sub.add_parser("uninstall", help="stop ccbelt and remove what `install` added")
     uninstall_cmd.add_argument("--purge", action="store_true", help="also delete ccbelt's cache and logs")
@@ -68,7 +71,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if sys.platform != "darwin" and args.command in ("install", "restart", "uninstall", "doctor"):
         return _linux_command(args.command, config, purge=getattr(args, "purge", False))
     if args.command == "install":
-        return _cmd_install(assume_yes=args.yes)
+        return _cmd_install(config, assume_yes=args.yes)
     if args.command == "restart":
         return _cmd_restart()
     if args.command == "uninstall":
@@ -78,74 +81,88 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 2
 
 
-TOOLBELT_HINT = 'Show the panel: View > Toolbelt > Show Toolbelt, then tick "Claude Sessions" in View > Toolbelt.\n'
+TOOLBELT_HINT = 'In iTerm2: View > Toolbelt > Show Toolbelt, then tick "Claude Sessions" in View > Toolbelt.\n'
 
 
-def _cmd_install(*, assume_yes: bool) -> int:
+def _cmd_install(config: Config, *, assume_yes: bool) -> int:
     out = sys.stdout
+    if not install.have_build_tools():
+        sys.stderr.write(
+            "ccbelt builds its menu bar app with Apple's Command Line Tools, which aren't installed.\n"
+            "Run `xcode-select --install`, then `ccbelt install` again.\n"
+        )
+        return 1
+    out.write("Building the ccbelt menu bar app (the first build takes a minute or two)…\n")
     try:
-        path = install.install()
-    except FileExistsError as exc:
+        staged = install.build_app(config, log=lambda line: print(line, file=out))
+        app = install.install_app(staged)
+    except (install.BuildError, FileExistsError) as exc:
         sys.stderr.write(f"{exc}\n")
         return 1
-    out.write(f"Installed the iTerm2 AutoLaunch script: {path}\n")
+    out.write(f"Installed {app}\n")
 
-    if not install.api_enabled():
-        out.write("\niTerm2's Python API is off. ccbelt needs it to add its panel and open tabs.\n")
-        if assume_yes or _confirm("Turn it on now? [Y/n] "):
-            if install.enable_api():
-                out.write("Turned it on. Restart iTerm2 (quit with Cmd-Q and reopen) to start ccbelt.\n")
-            else:
-                out.write(
-                    "Couldn't change the setting. Turn on iTerm2 > Settings > General > Magic > "
-                    "Enable Python API, then restart iTerm2.\n"
-                )
-        else:
-            out.write("Turn on iTerm2 > Settings > General > Magic > Enable Python API, then restart iTerm2.\n")
-        out.write("\n" + TOOLBELT_HINT)
-        return 0
+    if install.iterm_installed():
+        _offer_toolbelt(assume_yes=assume_yes)
 
-    if not install.iterm_running():
-        out.write("\nccbelt will start the next time you open iTerm2.\n" + TOOLBELT_HINT)
-        return 0
-
-    install.stop_running()
-    if install.start_now():
-        out.write("\nccbelt is running.\n" + TOOLBELT_HINT)
-    else:
-        out.write(
-            "\nCouldn't start it automatically. In iTerm2, choose Scripts > AutoLaunch > ccbelt.py "
-            "(or restart iTerm2).\n" + TOOLBELT_HINT
-        )
-    out.write("Run `ccbelt doctor` if the panel doesn't appear.\n")
+    if not install.launch_app():
+        sys.stderr.write("Couldn't start it. Open ccbelt from ~/Applications, or run `ccbelt doctor`.\n")
+        return 1
+    out.write(
+        "\nccbelt is running in the menu bar (the terminal icon). On first use it asks which terminal you use,\n"
+        "and macOS asks once to let it control that terminal. It opens at login; you can change that in its Settings.\n"
+    )
     return 0
 
 
+def _offer_toolbelt(*, assume_yes: bool) -> None:
+    """The same panel inside iTerm2's Toolbelt, for those who want it there too."""
+    out = sys.stdout
+    upgrading = install.shim_installed()
+    if (
+        not upgrading
+        and not assume_yes
+        and not _confirm("\nAlso show ccbelt in iTerm2's Toolbelt? [y/N] ", default=False)
+    ):
+        return
+    try:
+        path = install.install_shim()
+    except FileExistsError as exc:
+        sys.stderr.write(f"{exc}\n")
+        return
+    out.write(f"{'Updated' if upgrading else 'Installed'} the iTerm2 Toolbelt script: {path}\n")
+    if not install.api_enabled():
+        out.write("The Toolbelt view needs iTerm2's Python API, which is off.\n")
+        if (assume_yes or _confirm("Turn it on now? [Y/n] ")) and install.enable_api():
+            out.write("Turned it on. It takes effect when iTerm2 restarts.\n" + TOOLBELT_HINT)
+        else:
+            out.write("Turn on iTerm2 > Settings > General > Magic > Enable Python API, then restart iTerm2.\n")
+        return
+    if install.iterm_running() and install.start_toolbelt():
+        out.write(TOOLBELT_HINT)
+    else:
+        out.write("It appears the next time iTerm2 starts.\n" + TOOLBELT_HINT)
+
+
 def _cmd_restart() -> int:
-    stopped = install.stop_running()
-    if not install.iterm_running():
-        sys.stdout.write("iTerm2 isn't running; ccbelt starts with it.\n")
-        return 0
-    if install.start_now():
-        sys.stdout.write("Restarted ccbelt.\n" if stopped else "Started ccbelt.\n")
-        return 0
-    sys.stderr.write("Couldn't start ccbelt. Try Scripts > AutoLaunch > ccbelt.py in iTerm2, or `ccbelt doctor`.\n")
-    return 1
+    result = install.restart()
+    if result == "failed":
+        sys.stderr.write("Couldn't start ccbelt. Open it from ~/Applications, or run `ccbelt doctor`.\n")
+        return 1
+    sys.stdout.write("Restarted ccbelt.\n" if result == "restarted" else "Started ccbelt.\n")
+    return 0
 
 
-def _confirm(prompt: str) -> bool:
+def _confirm(prompt: str, *, default: bool = True) -> bool:
     if not sys.stdin.isatty():
         return False
     try:
         answer = input(prompt).strip().lower()
     except EOFError:
         return False
-    return answer in ("", "y", "yes")
+    return answer in ("y", "yes") or (default and answer == "")
 
 
 def _cmd_uninstall(config: Config, *, purge: bool) -> int:
-    if install.stop_running():
-        sys.stdout.write("Stopped the running panel.\n")
     removed = install.uninstall(config, purge=purge)
     for path in removed:
         sys.stdout.write(f"Removed {path}\n")
