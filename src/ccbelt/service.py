@@ -52,6 +52,7 @@ class OpenError(Exception):
 
 
 Clipboard = Callable[[str], Awaitable[None]]
+Notify = Callable[[str, str], Awaitable[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +79,7 @@ class SessionService:
         profiles: dict[Path, str] | None = None,
         retention: Retention | None = None,
         clipboard: Clipboard | None = None,
+        notify: Notify | None = None,
     ) -> None:
         self._scanner = scanner
         self._live = live
@@ -87,6 +89,8 @@ class SessionService:
         self._profiles = profiles or {default_root: "Default"}
         self._retention = retention or Retention()
         self._clipboard = clipboard
+        self._notify = notify
+        self._unstoppable: set[int] = set()
         self._open_lock = asyncio.Lock()
         self._pending: dict[str, _Pending] = {}
         self._live_by_session: dict[str, list[LiveProcess]] = {}
@@ -104,6 +108,7 @@ class SessionService:
         """Re-read everything. Returns True if the panel needs an update."""
         await asyncio.to_thread(self._scanner.scan)
         await self._refresh_live()
+        await self._stop_app_duplicates()
         return self._rebuild()
 
     def _rebuild(self) -> bool:
@@ -262,6 +267,43 @@ class SessionService:
         await self._refresh_live()
         if not stopped or self._live_by_session.get(session_id):
             raise OpenError("take_over_failed", "Could not stop the Claude app's copy of this session. Try again.")
+
+    async def _stop_app_duplicates(self) -> None:
+        """Stop a Claude app copy of a session that is also running on this computer.
+
+        After a take-over, the tab registers a new Remote Control session, and the app keeps the old
+        entry. Opening that old entry makes `claude remote-control` resume the same conversation in a
+        second, headless process with the context it had back then: two writers on one transcript.
+        An idle copy is stopped; a busy one is left to finish and stopped on a later refresh.
+        """
+        if self._live_failed:
+            return
+        async with self._open_lock:
+            stale: list[LiveProcess] = []
+            for procs in self._live_by_session.values():
+                if any(not p.headless for p in procs):
+                    stale += [p for p in procs if p.headless and p.status == "idle" and p.pid not in self._unstoppable]
+            if not stale:
+                return
+            stopped = await asyncio.to_thread(self._live.stop, stale, TAKE_OVER_TIMEOUT_SECONDS)
+            await self._refresh_live()
+        for session_id in dict.fromkeys(p.session_id for p in stale):
+            info = self._scanner.get(session_id)
+            name = self._display_name(info) if info else session_id[:8]
+            if not stopped:
+                self._unstoppable.update(p.pid for p in stale)
+                logger.warning("could not stop the Claude app copy of %s (%s)", session_id, name)
+                continue
+            logger.info("stopped the Claude app copy of %s (%s): it also runs on this computer", session_id, name)
+            if self._notify is not None:
+                try:
+                    await self._notify(
+                        f"Stopped a duplicate of “{_tab_title(name)}”",
+                        "This session is already open on this computer. In the Claude app, "
+                        "continue in the entry it opened, not the old one.",
+                    )
+                except Exception:
+                    logger.warning("desktop notification failed", exc_info=True)
 
     async def _refresh_live(self) -> None:
         term_sessions = await self._terminal.sessions()

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import select
+import shutil
 import signal
 import sys
 import tempfile
@@ -20,7 +21,7 @@ from ccbelt.indexer.scanner import Scanner
 from ccbelt.indexer.store import Store
 from ccbelt.live.registry import ClaudeRegistry
 from ccbelt.model import TermSession
-from ccbelt.service import Clipboard, OpenError, SessionService
+from ccbelt.service import Clipboard, Notify, OpenError, SessionService
 from ccbelt.terminal import Terminal, TerminalChoice
 from ccbelt.userdata import UserData
 from ccbelt.watcher import Watcher
@@ -38,6 +39,7 @@ class _Running:
         make_terminal: Callable[[UserData], Terminal],
         clipboard: Clipboard | None,
         choice: Callable[[Terminal], TerminalChoice | None] = lambda _: None,
+        notify: Notify | None = None,
     ) -> None:
         store = Store(config.db_path)
         scanner = Scanner(store, config.roots)
@@ -51,6 +53,7 @@ class _Running:
             config.default_root,
             config.profiles(),
             clipboard=clipboard,
+            notify=notify,
         )
         self.broadcaster = Broadcaster()
         self.watcher = Watcher(self.service, self.broadcaster)
@@ -118,7 +121,7 @@ def serve_wezterm(config: Config) -> None:
     logger.info("starting (WezTerm at %s); roots=%s", wezterm, [str(r) for r in config.roots])
 
     async def main() -> None:
-        running = _Running(config, lambda _: WezTermBridge(wezterm), None)
+        running = _Running(config, lambda _: WezTermBridge(wezterm), None, notify=_notify_send)
         await running.start(config)
         logger.info("panel server ready at %s", running.server.url.split("?", 1)[0])
         try:
@@ -175,6 +178,16 @@ def _previous_address(url_path: Path) -> tuple[int, str | None]:
 async def _pbcopy(text: str) -> None:
     proc = await asyncio.create_subprocess_exec("/usr/bin/pbcopy", stdin=asyncio.subprocess.PIPE)
     await proc.communicate(text.encode())
+
+
+async def _notify_send(title: str, body: str) -> None:
+    """A GNOME desktop notification; silently skipped where notify-send is missing."""
+    if not shutil.which("notify-send"):
+        return
+    proc = await asyncio.create_subprocess_exec(
+        "notify-send", "--app-name=ccbelt", "--icon=dialog-information", "--", title, body
+    )
+    await asyncio.wait_for(proc.wait(), timeout=5)
 
 
 def _write_private(path: Path, text: str) -> None:

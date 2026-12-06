@@ -28,6 +28,13 @@ class TestRealPrompts:
     def test_queued_prompt_counts(self) -> None:
         assert parser.real_prompt_text(user("and also this", promptSource="queued")) == "and also this"
 
+    def test_a_message_from_the_claude_app_counts_and_names_the_session(self) -> None:
+        record = user("speaker for the mini pc", promptSource="sdk", origin={"kind": "human"})
+        assert parser.real_prompt_text(record) == "speaker for the mini pc"
+        state, _ = parse([record])
+        assert parser.display_name(state) == "speaker for the mini pc"
+        assert not parser.is_hidden(state)
+
     def test_system_and_non_human_origins_are_rejected(self) -> None:
         assert parser.real_prompt_text(user("<task-notification>x", promptSource="system")) is None
         assert parser.real_prompt_text(user("from a peer", origin={"kind": "peer"})) is None

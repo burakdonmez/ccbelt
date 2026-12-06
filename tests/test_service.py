@@ -118,6 +118,57 @@ class TestOpenOrFocus:
         assert err.value.code == "take_over_failed"
         assert harness.terminal.opened == []
 
+    async def test_an_idle_app_copy_of_a_session_open_here_is_stopped_with_a_notice(self, harness: Harness) -> None:
+        notices: list[tuple[str, str]] = []
+
+        async def notify(title: str, body: str) -> None:
+            notices.append((title, body))
+
+        harness.service._notify = notify
+        harness.terminal.tabs.append(TermSession("tab-1", "/dev/pts/3"))
+        harness.running(SID, "/dev/pts/3")
+        harness.running(SID, "/dev/pts/9", entrypoint="sdk-cli")
+        harness.running(OTHER, "/dev/pts/9", entrypoint="sdk-cli")
+        await harness.service.refresh()
+        assert harness.live.stopped == [1001]
+        assert [p.pid for p in harness.live.procs] == [1000, 1002]
+        assert harness.row(SID)["state"] == "open"
+        assert len(notices) == 1 and "work task" in notices[0][0]
+
+    async def test_a_busy_app_copy_is_stopped_only_once_it_is_idle(self, harness: Harness) -> None:
+        harness.running(SID, "/dev/pts/3")
+        harness.running(SID, "/dev/pts/9", status="busy", entrypoint="sdk-cli")
+        await harness.service.refresh()
+        assert harness.live.stopped == []
+        harness.live.procs[1] = LiveProcess(
+            1001, SID, harness.roots[0].path, "interactive", "idle", "/dev/pts/9", "sdk-cli"
+        )
+        await harness.service.refresh()
+        assert harness.live.stopped == [1001]
+
+    async def test_an_app_copy_that_will_not_stop_is_tried_once(self, harness: Harness) -> None:
+        harness.running(SID, "/dev/pts/3")
+        harness.running(SID, "/dev/pts/9", entrypoint="sdk-cli")
+        harness.live.stop_fails = True
+        calls = 0
+        real_stop = harness.live.stop
+
+        def counting_stop(procs: list[LiveProcess], timeout: float) -> bool:
+            nonlocal calls
+            calls += 1
+            return real_stop(procs, timeout)
+
+        harness.live.stop = counting_stop  # type: ignore[method-assign]
+        await harness.service.refresh()
+        await harness.service.refresh()
+        assert calls == 1
+
+    async def test_app_copies_alone_are_never_stopped_by_refresh(self, harness: Harness) -> None:
+        harness.running(SID, "/dev/pts/9", entrypoint="sdk-cli")
+        harness.running(SID, "/dev/pts/8", entrypoint="sdk-cli")
+        await harness.service.refresh()
+        assert harness.live.stopped == []
+
     async def test_unknown_live_state_refuses_to_open_and_keeps_last_known_state(self, harness: Harness) -> None:
         harness.terminal.tabs.append(TermSession("tab-1", "/dev/ttys005"))
         harness.running(SID, "/dev/ttys005")

@@ -19,7 +19,7 @@ from ccbelt.indexer.parser import Entry, ParseState
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _FILES_SCHEMA = """
 CREATE TABLE IF NOT EXISTS files (

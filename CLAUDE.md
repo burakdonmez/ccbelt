@@ -102,6 +102,7 @@ and `.claude-<name>` -> <Name>. Resuming a session from a non-default root runs
 
 ### Transcript records used
 - `user`: prompts (filtered by `promptSource`, `origin.kind`, `isMeta`, `toolUseResult`, prefixes).
+  `promptSource: "sdk"` = a message sent from the Claude app (Remote Control), always `origin.kind: human`.
 - `assistant`: replies, `message.id` (one reply spans several records), `message.usage`,
   `message.model`.
 - `system/away_summary`: Claude's own end-of-turn recap.
@@ -127,7 +128,8 @@ and `.claude-<name>` -> <Name>. Resuming a session from a non-default root runs
 app runs: `tell application` would launch it); ids are `iterm2:<unique id>` / `terminal:<tty>`. Live sessions whose TTY is not in the terminal (other terminals, `bg` jobs,
 tmux) are "running elsewhere" and are not resumed. Exception: a headless Remote Control child
 (`entrypoint: "sdk-cli"`, a session started from the Claude app) is taken over on click when idle:
-stopped with SIGTERM, then resumed in a tab.
+stopped with SIGTERM, then resumed in a tab. Every refresh also stops an idle headless copy of a session
+that has a non-headless process too (duplicate guard), with a desktop notification on Linux.
 
 ### ccbelt's own files (`~/Library/Application Support/ccbelt/`; Linux: `~/.local/state/ccbelt/`, config in `~/.config/ccbelt/config.toml`)
 `index.sqlite3` (rebuildable cache incl. prompt/reply text for search), `userdata.sqlite3`
@@ -347,6 +349,18 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
   concurrency errors in a codebase that can only be compiled in CI from the Linux dev machine. The
   terminal choice lives in `userdata.sqlite3` (settings table), not config.toml, so the app never rewrites
   the hand-edited TOML.
+- 2026-12-06: Bug from real use (owner: "phone sessions don't show up on the mini PC, and they diverge"). (1) Messages
+  sent from the Claude app are `promptSource: "sdk"`, which the filter rejected: phone sessions had no name, no
+  prompt count and no search text, and stayed hidden until Claude's first reply. Measured on every local transcript:
+  all 26 `sdk` prompts are `origin.kind: human`; accepted now (SCHEMA_VERSION 7). (2) A take-over leaves two entries
+  in the app for one conversation: the tab registers a new Remote Control session (CLI-style title) and the old
+  app entry stays. The 2026-12-04 check holds (`claude remote-control` doesn't respawn a stopped copy on its own),
+  but *opening the old entry in the app* starts a new headless copy that resumes the same transcript with the
+  context it had at take-over time: two writers, and the conversation splits. Seen live: leylek ran in a WezTerm
+  tab and as a headless copy started 3 h later. Claude Code doesn't link the two app entries and ccbelt can't
+  archive the old one (no API), so the service stops such a copy on its next refresh (2 s poll) while it is idle,
+  leaves a busy one until it goes idle, tries each pid once, and sends a `notify-send` notification on Linux.
+  Copies that are only headless (no tab or terminal process) are never stopped by the guard.
 
 ---
 
@@ -360,8 +374,9 @@ Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 ne
 - [x] Panel: date groups, sort, search, filters, favorites, rename, working pulse, expiry,
       cost, profiles, new-session form, detail view, keyboard navigation, light/dark
 - [x] CLI: install / restart / uninstall / doctor / serve (+ --preview) / index
-- [x] Test suite (188 pytest + gjs tests + macOS app smoke test in CI, synthetic data, no terminal or network), ruff, mypy --strict, CI
+- [x] Test suite (193 pytest + gjs tests + macOS app smoke test in CI, synthetic data, no terminal or network), ruff, mypy --strict, CI
 - [x] README screenshots from demo data (panel close-up and panel inside iTerm2)
+- [x] Accept Claude app (`sdk`) prompts; duplicate guard stops idle app copies of sessions open on this computer
 - [x] Linux: WezTerm bridge, XDG paths, Linux procStart, systemd user service, GNOME Shell
       extension (search, filters, project/sort, date groups, star, copy, new session, window
       raise), install / restart / uninstall / doctor, gjs + headless-Shell tests, CI on Ubuntu
@@ -384,6 +399,7 @@ Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 ne
 - [ ] Publish to PyPI so `uv tool install ccbelt` works
 - [ ] Linux: verify on the real desktop after log-in (window raise, new session, cold start via the menu)
 - [ ] Linux phase 2: rename, detail view (recap, prompts, token breakdown), global hotkey
+- [ ] macOS: notification when the duplicate guard stops an app copy (Linux only for now; via the Swift app)
 - [ ] Show `waiting` (Claude needs input) as its own state in both UIs
 - [ ] Linux screenshot for the README from demo data
 - [ ] Linux: `wezterm cli` timeouts leave orphaned AppImage FUSE processes; kill the process group (or call the

@@ -31,7 +31,8 @@ USAGE_IDS_KEPT = 32
 EntryKind = Literal["prompt", "reply"]
 
 # Absent on older Claude Code versions, so a missing promptSource never rejects a prompt.
-_ACCEPTED_PROMPT_SOURCES = frozenset({"typed", "queued", "suggestion_accepted"})
+# "sdk" is a message sent from the Claude app to a Remote Control session (origin.kind "human").
+_ACCEPTED_PROMPT_SOURCES = frozenset({"typed", "queued", "suggestion_accepted", "sdk"})
 _REJECTED_PREFIXES = (
     "<command-name>",
     "<command-message>",
