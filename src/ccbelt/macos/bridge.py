@@ -193,7 +193,7 @@ _TERMINAL_OPEN = (
         tell application id "com.apple.Terminal" to set hasWindow to (count of windows) > 0
         if hasWindow then
             try
-                tell application id "com.apple.Terminal" to set before to count of tabs of front window
+                tell application id "com.apple.Terminal" to set tabsBefore to count of tabs of front window
                 tell application "System Events"
                     repeat 40 times
                         if frontmost of (first process whose bundle identifier is "com.apple.Terminal") then exit repeat
@@ -203,10 +203,10 @@ _TERMINAL_OPEN = (
                 end tell
                 tell application id "com.apple.Terminal"
                     repeat 40 times
-                        if (count of tabs of front window) > before then exit repeat
+                        if (count of tabs of front window) > tabsBefore then exit repeat
                         delay 0.05
                     end repeat
-                    if (count of tabs of front window) > before then set t to selected tab of front window
+                    if (count of tabs of front window) > tabsBefore then set t to selected tab of front window
                 end tell
             on error
                 set how to "window"

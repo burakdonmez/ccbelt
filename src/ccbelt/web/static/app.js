@@ -31,7 +31,7 @@
 
   const DAY = 86400;
   const SORT_KEY = "ccbelt.sort";
-  const STATE_LABEL = { open: "Open in iTerm2", elsewhere: "Running outside iTerm2", closed: "Not open" };
+  const STATE_LABEL = { open: "Open in a terminal tab", elsewhere: "Running somewhere else", closed: "Not open" };
   const SOURCE_LABEL = {
     recap: "Claude's own recap",
     reply: "From Claude's last reply",
@@ -67,7 +67,7 @@
     try {
       res = await fetch(path, options);
     } catch (_) {
-      throw new Error("ccbelt is not responding. Is the iTerm2 script still running?");
+      throw new Error("ccbelt is not responding. Is the ccbelt app running?");
     }
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) throw new Error(data.message || "Something went wrong.");

@@ -19,7 +19,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - if: runner.os == 'macOS'
         # The AppleScript compile tests resolve iTerm2's dictionary.
-        run: brew install --cask iterm2
+        run: |
+          brew install --cask iterm2
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/iTerm.app
       - run: uv sync --group dev
       - run: uv run ruff check
       - run: uv run ruff format --check
