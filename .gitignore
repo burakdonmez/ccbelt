@@ -11,3 +11,4 @@ build/
 
 # Local Claude Code settings
 .claude/settings.local.json
+src/ccbelt/macos/app/.build/
