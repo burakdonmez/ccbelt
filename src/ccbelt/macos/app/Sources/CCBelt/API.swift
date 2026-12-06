@@ -136,6 +136,10 @@ struct Started: Decodable {
     let cwd: String
 }
 
+struct Failure: Decodable {
+    let message: String?
+}
+
 enum JSONValue: Encodable {
     case string(String)
     case bool(Bool)
@@ -220,7 +224,6 @@ struct API: Sendable {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if !(200..<300).contains(status) {
-            struct Failure: Decodable { let message: String? }
             let message = (try? JSONDecoder().decode(Failure.self, from: data))?.message
             throw APIError(message: message ?? "Something went wrong (HTTP \(status)).")
         }
