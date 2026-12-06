@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 TOKEN_HEADER = "X-Ccbelt-Token"  # noqa: S105 (a header name, not a secret)
 SSE_HEARTBEAT_SECONDS = 15.0
+SHUTDOWN_TIMEOUT_SECONDS = 2.0
 SEARCH_QUERY_MAX = 200
 _STATIC_TYPES = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 _SECURITY_HEADERS = {
@@ -38,26 +39,30 @@ Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 
 
 class Broadcaster:
-    """Fans snapshot updates out to every connected panel."""
+    """Fans snapshot updates out to every connected panel. None tells a stream to end."""
 
     def __init__(self) -> None:
-        self._queues: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._queues: set[asyncio.Queue[dict[str, Any] | None]] = set()
 
-    def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=8)
+    def subscribe(self) -> asyncio.Queue[dict[str, Any] | None]:
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(maxsize=8)
         self._queues.add(queue)
         return queue
 
-    def unsubscribe(self, queue: asyncio.Queue[dict[str, Any]]) -> None:
+    def unsubscribe(self, queue: asyncio.Queue[dict[str, Any] | None]) -> None:
         self._queues.discard(queue)
 
-    def publish(self, snapshot: dict[str, Any]) -> None:
+    def publish(self, snapshot: dict[str, Any] | None) -> None:
         for queue in self._queues:
             if queue.full():
                 # A slow client only ever needs the latest snapshot.
                 with contextlib.suppress(asyncio.QueueEmpty):
                     queue.get_nowait()
             queue.put_nowait(snapshot)
+
+    def close(self) -> None:
+        """End every open event stream, so shutting down doesn't wait for clients to leave."""
+        self.publish(None)
 
 
 class PanelServer:
@@ -99,7 +104,7 @@ class PanelServer:
         if self._terminal_choice is not None:
             app.router.add_get("/api/settings", self._settings)
             app.router.add_post("/api/settings", self._choose)
-        self._runner = web.AppRunner(app, access_log=None)
+        self._runner = web.AppRunner(app, access_log=None, shutdown_timeout=SHUTDOWN_TIMEOUT_SECONDS)
         await self._runner.setup()
         try:
             await web.TCPSite(self._runner, "127.0.0.1", port).start()
@@ -113,6 +118,7 @@ class PanelServer:
         logger.info("panel server listening on 127.0.0.1:%d", self.port)
 
     async def stop(self) -> None:
+        self._broadcaster.close()
         if self._runner is not None:
             await self._runner.cleanup()
 
@@ -223,6 +229,8 @@ class PanelServer:
                 except TimeoutError:
                     await response.write(b": ping\n\n")
                     continue
+                if snapshot is None:
+                    break
                 await _send_event(response, snapshot)
         except (ConnectionResetError, asyncio.CancelledError):
             pass

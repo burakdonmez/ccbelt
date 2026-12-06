@@ -1,8 +1,8 @@
 # ccbelt
 
-All your Claude Code sessions in one list: an iTerm2 side panel on macOS, or a GNOME top-bar
-menu with WezTerm on Linux. Click one to jump to the tab it's running in, or resume it in a new
-tab if it isn't open. A session is never opened twice.
+All your Claude Code sessions in one list: a menu bar app on macOS that works with Terminal or
+iTerm2, or a GNOME top-bar menu with WezTerm on Linux. Click one to jump to the tab it's running
+in, or resume it in a new tab if it isn't open. A session is never opened twice.
 
 <img src="docs/screenshot-iterm.png" alt="An iTerm2 window with a Claude Code session in the
 main pane and the ccbelt panel in the Toolbelt on the right, listing sessions grouped by day.">
@@ -15,32 +15,34 @@ and message count.">
 
 - **Every session in one list**, across all your projects and all your Claude profiles
   (`~/.claude`, `~/.claude-personal`, ...), grouped by Today / Yesterday / This week / month.
-- **Open or jump:** click a session to focus its iTerm2 tab, or resume it in a new tab in the
-  right folder with the right profile. A green dot means it's open in iTerm2; it pulses while
+- **Open or jump:** click a session to focus its terminal tab, or resume it in a new tab in the
+  right folder with the right profile. A green dot means it's open in a tab; it pulses while
   Claude is working.
 - **Search** every prompt and reply in every session, not just titles.
 - **Filters:** Running, Favorites, Expiring (Claude Code deletes a transcript 30 days after
   its last use; resuming it resets the clock), and per project.
-- **New session:** the **+** button (or `n`) starts a fresh `claude` in any folder, under the
-  profile you pick.
+- **New session:** the **+** button starts a fresh `claude` in any folder, under the profile
+  you pick.
 - **Rename and star** sessions. Names live in ccbelt only; Claude Code's own name stays visible
   underneath.
 - **Estimated cost** per session, project and list, from the token usage Claude Code records
   (including subagents), at API list prices. On a Pro/Max plan this shows how much a session
   used, not money you paid.
-- **Details** (⋯): Claude's own recap of the session, every prompt with its time, and a
+- **Details** (ⓘ): Claude's own recap of the session, every prompt with its time, and a
   per-model token breakdown.
-- **Keyboard:** `/` search, `n` new session, ↑/↓ select, Return open, → details, Esc back.
+- **Keyboard (Mac app):** type to search, ↑/↓ select, Return open, ⌘I details, ⌘R rename,
+  ⌘D favorite, ⌘N new session, ⌘, settings, Esc back or clear.
 
 ## Requirements
 
 - [Claude Code](https://code.claude.com)
 - [uv](https://docs.astral.sh/uv/) (recommended) or pipx with Python 3.11+
-- **macOS:** [iTerm2](https://iterm2.com) 3.4 or newer (developed on 3.7)
+- **macOS:** macOS 14 (Sonoma) or newer, Apple's Command Line Tools (`xcode-select --install`;
+  ccbelt compiles its menu bar app on your Mac), and Terminal or [iTerm2](https://iterm2.com)
 - **Linux:** GNOME Shell 50 or newer and [WezTerm](https://wezterm.org) (developed on Fedora
   Silverblue / Bazzite with GNOME 51 on Wayland)
 
-## Install on macOS (iTerm2)
+## Install on macOS
 
 ```sh
 # 1. If you don't have uv yet (or: brew install uv)
@@ -49,24 +51,35 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 # 2. Install ccbelt
 uv tool install git+https://github.com/burakdonmez/ccbelt
 
-# 3. Set it up in iTerm2
+# 3. Build and start the menu bar app
 ccbelt install
 ```
 
-Then open the panel: **View > Toolbelt > Show Toolbelt**, and tick **Claude Sessions** under
-**View > Toolbelt**.
+`ccbelt install` compiles the menu bar app from its Swift source (the first build takes a minute
+or two), puts it in `~/Applications/ccbelt.app` and starts it. A terminal icon appears in the menu
+bar, with the number of open sessions next to it.
 
-`ccbelt install` does three things:
+The first time you open it, it asks which terminal you use: **Terminal** or **iTerm2**. New
+sessions open there; sessions already running in either terminal are found and focused wherever
+they are. You can switch later in its Settings (the gear).
 
-1. Adds one small script to `~/Library/Application Support/iTerm2/Scripts/AutoLaunch/`, so
-   iTerm2 starts ccbelt every time it opens.
-2. If iTerm2's Python API is off, asks to turn it on (the same switch as iTerm2 > Settings >
-   General > Magic > Enable Python API). iTerm2 needs a restart after that.
-3. If iTerm2 is running, starts ccbelt right away.
+macOS asks a few things once:
 
-The first time, iTerm2 may take a moment to set up the Python it uses for scripts, and macOS
-may ask whether your terminal may control iTerm2 (that's how `ccbelt install` starts the panel
-without a restart). Both are one-time.
+- **"ccbelt wants to control Terminal / iTerm2"**: allow it. That's how ccbelt lists tabs,
+  switches to them and opens new ones (AppleScript).
+- **Accessibility** (Terminal only): Terminal has no "new tab" command for scripts, so ccbelt
+  presses ⌘T for it, which needs this permission. Without it, sessions open in new windows
+  instead. Settings has buttons for it.
+- **Login items:** ccbelt adds itself so it starts when you log in. Turn that off in its Settings.
+
+The app is signed on your Mac without an Apple developer account, so macOS treats each rebuild
+(after `ccbelt install` on an upgrade) as a new app and asks for these permissions again.
+
+**iTerm2 Toolbelt (optional).** If you have iTerm2, `ccbelt install` offers to show the same list
+in iTerm2's side panel too (**View > Toolbelt > Claude Sessions**). That needs iTerm2's Python API
+(Settings > General > Magic > Enable Python API), which install offers to turn on. The panel
+shows what the menu bar app serves, so the app has to be running; the Toolbelt script starts it
+if it isn't.
 
 Using pipx instead of uv: `pipx install --python python3.12 git+https://github.com/burakdonmez/ccbelt`
 (pipx's default Python on macOS can be too old).
@@ -112,7 +125,7 @@ The AppImage has no menu entry of its own. To get WezTerm into GNOME's app grid,
 
 ```sh
 uv tool upgrade ccbelt
-ccbelt install   # Linux: also refreshes the extension; on macOS `ccbelt restart` is enough
+ccbelt install   # rebuilds the Mac app / refreshes the GNOME extension, and restarts ccbelt
 ```
 
 ## Uninstall
@@ -148,13 +161,17 @@ Then run `ccbelt restart`. Without names, `~/.claude` is "Default" and `~/.claud
 
 ## Troubleshooting
 
-- `ccbelt doctor` checks everything ccbelt needs: iTerm2, its Python API and the AutoLaunch
-  script on macOS; WezTerm, the service and the extension on Linux; your Claude folders; and
-  whether the panel server answers.
-- Panel blank or showing an error after an update: untick and re-tick **Claude Sessions** in
-  **View > Toolbelt**.
-- Logs on macOS: `~/Library/Application Support/ccbelt/ccbelt.log`, or iTerm2 > Scripts >
-  Manage > Console.
+- `ccbelt doctor` checks everything ccbelt needs: the app, its backend and (if you use it) the
+  iTerm2 Toolbelt script on macOS; WezTerm, the service and the extension on Linux; your Claude
+  folders; and whether the panel server answers.
+- macOS, clicking a session does nothing or says ccbelt isn't allowed: open System Settings >
+  Privacy & Security > Automation and allow ccbelt to control your terminal.
+- macOS, sessions open in new Terminal windows instead of tabs: allow ccbelt under Privacy &
+  Security > Accessibility (ccbelt's Settings has a button for it).
+- iTerm2 Toolbelt blank or showing an error after an update: untick and re-tick **Claude
+  Sessions** in **View > Toolbelt**.
+- Logs on macOS: `~/Library/Application Support/ccbelt/ccbelt.log`; the Toolbelt script's in
+  iTerm2 > Scripts > Manage > Console.
 - Logs on Linux: `journalctl --user -u ccbelt` for the service, and
   `journalctl --user -b /usr/bin/gnome-shell | grep ccbelt` for the extension.
 - Linux, the WezTerm window can't be dragged (only Super+drag moves it): WezTerm's own Wayland
@@ -169,25 +186,28 @@ Then run `ccbelt restart`. Without names, `~/.claude` is "Default" and `~/.claud
   parses them incrementally and caches the result in SQLite, so after the first scan only new
   lines are read.
 - **Open tabs:** Claude Code keeps a list of its running processes in `<config dir>/sessions/`.
-  ccbelt maps each one to its terminal device and matches that to the terminal's tabs (iTerm2's
-  `tty` variable, or `tty_name` from `wezterm cli list`). No Claude Code hooks or settings
-  changes are needed.
+  ccbelt maps each one to its terminal device and matches that to the terminal's tabs (the `tty`
+  that Terminal and iTerm2 report to AppleScript, or `tty_name` from `wezterm cli list`). No
+  Claude Code hooks or settings changes are needed.
 - **Opening:** a new tab types `cd <folder> && claude --resume <id>` into your normal shell, so
   your PATH and environment load as usual. Sessions from another profile get
   `CLAUDE_CONFIG_DIR=...` in front.
-- **Panel:** on macOS, a small local web page that iTerm2 shows in its Toolbelt, served by
-  ccbelt on `127.0.0.1`. On Linux, a GNOME Shell extension that reads the same local API and
-  raises WezTerm's window (on Wayland, only the Shell may bring another app's window forward).
+- **Panel:** a Python backend serves a small local API on `127.0.0.1`. On macOS, the SwiftUI
+  menu bar app starts that backend as its child process and draws the list; the optional iTerm2
+  Toolbelt view is a web page served by the same backend. On Linux, a GNOME Shell extension reads
+  the same API and raises WezTerm's window (on Wayland, only the Shell may bring another app's
+  window forward).
 
 ## Privacy and security
 
-- Everything stays on your Mac. ccbelt makes no network requests.
+- Everything stays on your computer. ccbelt makes no network requests.
 - Claude Code's files are only read, never modified.
 - ccbelt's cache (`~/Library/Application Support/ccbelt/`, owner-only) holds the text of your
   prompts and Claude's replies, because that's what search runs on. You can delete it any time;
   it's rebuilt from the transcripts. Your favorites and names are kept next to it.
 - The panel's server listens only on `127.0.0.1`, on a random port, and every request needs a
-  random per-launch token. The page can't send commands, only session ids, folders and profile
+  random token (kept across restarts in an owner-only file, so the iTerm2 Toolbelt view keeps
+  working). The page can't send commands, only session ids, folders and profile
   names, which ccbelt checks before quoting them into the shell.
 
 ## Credits
@@ -204,7 +224,7 @@ trademarks of Anthropic.
 ```sh
 git clone https://github.com/burakdonmez/ccbelt && cd ccbelt
 uv sync --group dev
-uv run pytest                  # tests use synthetic data; no iTerm2 needed
+uv run pytest                  # tests use synthetic data; no terminal needed
 uv run ruff check && uv run ruff format --check && uv run mypy src
 uv run ccbelt serve --preview  # the panel in a browser, without a terminal (prints its URL)
 uv run ccbelt index --dump     # what the indexer sees on your machine
@@ -212,10 +232,13 @@ gjs -m tests/gnome/test_lib.js # the GNOME extension's list logic
 tests/gnome/headless.sh OUT    # load the extension in a headless GNOME Shell, screenshot its menu
 ```
 
-To run your checkout for real: `uv tool install --editable .` then `ccbelt install` (on Linux,
-run `ccbelt install` again after changing the extension, since it is copied). The iTerm2 panel is
+To run your checkout for real: `uv tool install --editable .` then `ccbelt install` (run it again
+after changing the Swift app or the GNOME extension, since both are copied). The Mac app is a
+Swift package in `src/ccbelt/macos/app/` (`swift build --package-path src/ccbelt/macos/app`, then
+run `.build/debug/CCBelt` with `CCBELT_PYTHON` set to your venv's Python); the Toolbelt page is
 plain HTML/CSS/JS in `src/ccbelt/web/static/`; the GNOME extension is in
-`src/ccbelt/gnome/extension/`. Neither has a build step.
+`src/ccbelt/gnome/extension/`. `tests/macos_smoke.py` builds and launches the real app (CI runs it
+on macOS).
 
 ## License
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -177,3 +178,13 @@ class TestAddress:
         await server.start(client.server.port)
         assert server.port not in (0, client.server.port)
         await server.stop()
+
+
+class TestShutdown:
+    async def test_stopping_ends_open_event_streams_at_once(self, client: Client) -> None:
+        async with client.http.get(client.base + "/api/events", headers={TOKEN_HEADER: client.server.token}) as res:
+            assert (await res.content.readline()).startswith(b"event: snapshot")
+            started = asyncio.get_running_loop().time()
+            await client.server.stop()
+            await asyncio.wait_for(res.content.read(), 5)
+            assert asyncio.get_running_loop().time() - started < 3

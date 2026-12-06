@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
-from ccbelt.app import _previous_address
+from ccbelt.app import _previous_address, _wait_for_eof
 from ccbelt.macos import bridge
 from ccbelt.macos.bridge import ITERM2, TERMINAL, App, MacTerminals
 from ccbelt.model import TermSession
@@ -229,3 +232,20 @@ def test_every_script_compiles(name: str, tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+class TestStdinWatch:
+    async def test_a_non_blocking_stdin_is_not_mistaken_for_end_of_file(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        read_end, write_end = os.pipe()
+        os.set_blocking(read_end, False)
+        monkeypatch.setattr("sys.stdin", os.fdopen(read_end, "r"))
+        stop = asyncio.Event()
+        watcher = threading.Thread(target=_wait_for_eof, args=(stop, asyncio.get_running_loop()), daemon=True)
+        watcher.start()
+        await asyncio.sleep(0.3)
+        assert not stop.is_set()
+        os.write(write_end, b"ignored\n")
+        await asyncio.sleep(0.1)
+        assert not stop.is_set()
+        os.close(write_end)
+        await asyncio.wait_for(stop.wait(), 2)

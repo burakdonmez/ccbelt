@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import select
 import signal
 import sys
 import tempfile
@@ -137,12 +138,24 @@ def _stop_on_signals() -> asyncio.Event:
 
 
 def _wait_for_eof(stop: asyncio.Event, loop: asyncio.AbstractEventLoop) -> None:
-    try:
-        while sys.stdin.buffer.read(4096):
-            pass
-    except OSError:
-        pass
-    logger.info("the ccbelt app closed our stdin; stopping")
+    """Block until stdin reaches end of file (the app quit or crashed), then stop the server.
+
+    select + os.read rather than sys.stdin: a non-blocking pipe makes a buffered read return None
+    at once, which would look like end of file.
+    """
+    fd = sys.stdin.fileno()
+    reason = "the ccbelt app closed our stdin"
+    while True:
+        try:
+            select.select([fd], [], [])
+            if not os.read(fd, 4096):
+                break
+        except (BlockingIOError, InterruptedError):
+            continue
+        except OSError as exc:
+            reason = f"reading stdin failed ({exc})"
+            break
+    logger.info("%s; stopping", reason)
     loop.call_soon_threadsafe(stop.set)
 
 

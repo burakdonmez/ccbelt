@@ -1,4 +1,4 @@
-# ccbelt: Claude Code sessions in the iTerm2 Toolbelt (macOS) or a GNOME top-bar menu with WezTerm (Linux)
+# ccbelt: Claude Code sessions in a macOS menu bar app (Terminal or iTerm2) or a GNOME top-bar menu with WezTerm (Linux)
 
 > This file is the source of truth for every Claude Code session.
 > Read it at the start of every session. Update it when anything significant changes.
@@ -7,13 +7,14 @@
 
 ## What This App Is
 
-An open-source tool that lists every Claude Code session on the machine: in an iTerm2 Toolbelt
-panel on macOS (View > Toolbelt > Claude Sessions), or in a GNOME Shell top-bar menu on Linux,
-where WezTerm is the terminal. Clicking a session focuses the tab it is running in, or opens a new
+An open-source tool that lists every Claude Code session on the machine: in a SwiftUI menu bar
+app on macOS that drives Terminal.app or iTerm2 from outside (the user picks one on first open;
+an optional iTerm2 Toolbelt view shows the same list inside iTerm2), or in a GNOME Shell top-bar
+menu on Linux, where WezTerm is the terminal. Clicking a session focuses the tab it is running in, or opens a new
 tab in the current window, `cd`s to the session's original folder and runs
 `claude --resume <id>`. A session is never opened twice. The list refreshes itself.
 
-For people who run many Claude Code sessions in iTerm2 or WezTerm, possibly across several Claude config
+For people who run many Claude Code sessions in Terminal, iTerm2 or WezTerm, possibly across several Claude config
 dirs (profiles, e.g. work and personal). Claude Code only. Everything is local: transcripts are
 read, never modified or sent anywhere.
 
@@ -26,7 +27,7 @@ app over the same records.
 
 Out of scope (decided 2026-12-01): AI summaries via the Anthropic API, archived sessions recovered
 from `history.jsonl`, moving a project folder, Turkish-specific search folding, forking,
-workspace restore, terminals other than iTerm2 (macOS) and WezTerm (Linux). On Linux,
+workspace restore, terminals other than Terminal.app / iTerm2 (macOS) and WezTerm (Linux). On Linux,
 phase 1 of the extension skips rename, the detail view and a global hotkey (see Up Next).
 
 ---
@@ -35,19 +36,21 @@ phase 1 of the extension skips rename, the detail view and a global hotkey (see 
 
 | Layer | Choice | Reason |
 |---|---|---|
-| Language | Python >= 3.11 | The official `iterm2` package is Python |
-| iTerm2 integration (macOS) | `iterm2` (PyPI), macOS-only dependency | Toolbelt web view tool, tabs, sessions, monitors |
+| Language | Python >= 3.11 (backend), Swift 5.10 mode (Mac app) | One backend for every UI; SwiftUI for a native menu bar app |
+| macOS UI | SwiftUI `MenuBarExtra(.window)`, macOS 14+, Swift package built by `ccbelt install` | Owner's choice (2026-12-06) over the web panel in a popover and an NSMenu |
+| Terminal.app / iTerm2 control (macOS) | AppleScript via `/usr/bin/osascript`, values as `on run argv` arguments | Same approach for both terminals; works from outside iTerm2 without the Python API's cookie |
+| iTerm2 Toolbelt (macOS, optional) | `iterm2` (PyPI), macOS-only dependency | Only registers the Toolbelt web view |
 | WezTerm integration (Linux) | `wezterm cli` subprocess (`--no-auto-start`) | Lists panes with `tty_name`, spawns, types, switches tabs |
 | GNOME panel (Linux) | GNOME Shell extension (GJS, ESM, Soup 3), shell 50+ | GNOME has no Toolbelt; only the Shell can raise windows on Wayland |
 | Linux runtime | systemd user service (`graphical-session.target`) | Starts with the session; WezTerm may come and go |
-| Web server | `aiohttp`, bound to 127.0.0.1 | Async, same event loop as `iterm2`; serves panel + SSE |
+| Web server | `aiohttp`, bound to 127.0.0.1 | Async; serves the API, SSE and the Toolbelt web panel |
 | Frontend | Plain HTML/CSS/JS, no build step | Easy for contributors to hack on |
 | Cache | SQLite (stdlib), FTS5 | Incremental index + full-text search, rebuildable |
 | Process info | `psutil` | Kernel lookup of a pid's TTY and start time; no `ps` subprocess |
-| macOS runtime | iTerm2 AutoLaunch shim that `exec`s our venv's Python | Inherits iTerm2's auth cookie, starts/stops with iTerm2, own deps |
+| macOS runtime | `~/Applications/ccbelt.app` (ad-hoc signed, login item via SMAppService) runs `ccbelt serve --menubar` as its child | macOS attributes the child's Automation/Accessibility use to the app; the backend dies with it (stdin EOF) |
 | Packaging | `uv tool install` / `pipx` from GitHub (PyPI later) | Isolated venv per tool |
 | Lint / types / tests | ruff, mypy --strict, pytest (+ pytest-asyncio) | |
-| CI | GitHub Actions: macOS + Ubuntu, Python 3.11 to 3.13; `gjs` job for the extension's helpers | |
+| CI | GitHub Actions on every push: macOS + Ubuntu, Python 3.11 to 3.13 (AppleScripts compiled with `osacompile` against real Terminal/iTerm2); `gjs` job; `macos-app` job builds, launches and quits the real app (`tests/macos_smoke.py`) | |
 
 ---
 
@@ -60,16 +63,19 @@ phase 1 of the extension skips rename, the detail view and a global hotkey (see 
    ccbelt's own state lives in `~/Library/Application Support/ccbelt/` (macOS) or
    `~/.local/state/ccbelt/` (Linux), 0700, files 0600.
 3. **The local server is sensitive.** It can type into the user's terminal: 127.0.0.1 only, random
-   port, per-launch token on every request, Host header check, JSON-only POSTs, strict CSP. The
+   port, a random token on every request (macOS keeps port and token across restarts in the 0600
+   `panel.url`), Host header check, JSON-only POSTs, strict CSP. The
    frontend sends only ids, folders and profile keys; every value is validated server-side and
    every shell argument is `shlex.quote`d.
 4. **Fail safe on live state.** If running sessions can't be determined, keep the last known state
    and refuse to open anything, rather than risk two processes writing one transcript.
-5. **Only the bridges touch a terminal.** `iterm/bridge.py` is the only `iterm2` importer and
+5. **Only the bridges touch a terminal.** `macos/bridge.py` is the only osascript caller and
    `wezterm/bridge.py` the only caller of `wezterm cli`; both implement `terminal.Terminal`.
-   Everything else is testable without a terminal. `iterm2` is imported lazily, so Linux never
-   needs it.
+   `iterm/toolbelt.py` is the only `iterm2` importer (Toolbelt registration only). Everything else
+   is testable without a terminal. `iterm2` is imported lazily, so Linux never needs it.
 6. **Measure, don't guess.** Format rules come from real transcripts; prices from a dated source.
+7. **The Mac app is a client.** All logic stays in the Python backend; the Swift app draws,
+   calls the API and supervises the backend. A new feature lands in the service/API first.
 
 ---
 
@@ -116,16 +122,24 @@ and `.claude-<name>` -> <Name>. Resuming a session from a non-default root runs
 
 ### Open-tab detection
 `sessions/<pid>.json` -> pid -> controlling TTY (Linux: `/proc/<pid>/stat` read fresh; else psutil; start time verified against `procStart`)
--> terminal tab with the same tty (iTerm2's `tty` variable, or `tty_name` from
-`wezterm cli list`). Live sessions whose TTY is not in the terminal (other terminals, `bg` jobs,
+-> terminal tab with the same tty (AppleScript `tty` of an iTerm2 session or a Terminal tab, or
+`tty_name` from `wezterm cli list`). On macOS tabs of both terminals are listed (only while that
+app runs: `tell application` would launch it); ids are `iterm2:<unique id>` / `terminal:<tty>`. Live sessions whose TTY is not in the terminal (other terminals, `bg` jobs,
 tmux) are "running elsewhere" and are not resumed. Exception: a headless Remote Control child
 (`entrypoint: "sdk-cli"`, a session started from the Claude app) is taken over on click when idle:
 stopped with SIGTERM, then resumed in a tab.
 
 ### ccbelt's own files (`~/Library/Application Support/ccbelt/`; Linux: `~/.local/state/ccbelt/`, config in `~/.config/ccbelt/config.toml`)
 `index.sqlite3` (rebuildable cache incl. prompt/reply text for search), `userdata.sqlite3`
-(favorites, names; never reset), `config.toml` (user settings), `ccbelt.log`, `panel.url`
-(running panel URL with token, for `doctor` and browser debugging).
+(favorites, names, `settings` table with the Mac terminal choice; never reset), `config.toml`
+(user settings), `ccbelt.log`, `panel.url` (running panel URL with token, for `doctor`, the
+Toolbelt script and browser debugging; macOS reuses its port and token on the next start),
+`app-build/` (macOS: Swift build dir and `build.log`).
+
+### Mac app API additions
+`GET /api/settings` -> `{terminal, chosen, available: [{key, label}], needsAccessibility}`;
+`POST /api/settings {terminal}`. Only registered when the backend has a terminal choice (macOS).
+`ccbelt serve --menubar` prints `CCBELT_URL <url>` on stdout and exits when stdin closes.
 
 ---
 
@@ -139,8 +153,10 @@ src/ccbelt/
   indexer/store.py   SQLite cache + FTS5 search
   indexer/scanner.py walks roots (incl. subagents), incremental re-parse
   live/registry.py   Claude's sessions/<pid>.json + pid -> tty
-  terminal.py        the Terminal protocol both bridges implement
-  iterm/bridge.py    the only iterm2 importer
+  terminal.py        the Terminal protocol both bridges implement, TerminalChoice
+  macos/bridge.py    the only osascript caller: Terminal.app + iTerm2, the terminal choice
+  macos/app/         the SwiftUI menu bar app (Swift package + Info.plist template)
+  iterm/toolbelt.py  the only iterm2 importer: registers the Toolbelt web view
   wezterm/bridge.py  the only wezterm cli caller
   service.py         joins index + live + terminal + user data; actions
   userdata.py        favorites + custom names
@@ -150,13 +166,13 @@ src/ccbelt/
   pricing.py         API price table + token buckets -> estimated cost
   web/server.py      aiohttp app, token middleware, SSE
   web/static/        index.html, app.css, app.js
-  watcher.py         polling + iTerm2 monitors -> change events
-  app.py             wiring; serve (iTerm2 / WezTerm by platform) and serve --preview
-  install.py         macOS: AutoLaunch shim, API pref, start/stop; doctor checks shared with Linux
+  watcher.py         polling -> change events
+  app.py             wiring; serve (macOS / WezTerm by platform) and serve --preview
+  install.py         macOS: build + sign + install ccbelt.app, Toolbelt shim; doctor checks shared with Linux
   install_linux.py   Linux: systemd user unit, extension copy + enable, doctor
   gnome/extension/   GNOME Shell extension: extension.js (menu), api.js (HTTP), lib.js (pure)
-  cli.py             install | restart | uninstall | doctor | serve | index
-tests/               pytest classes, synthetic transcripts only
+  cli.py             install | restart | uninstall | doctor | serve | index (+ hidden toolbelt)
+tests/               pytest classes, synthetic transcripts only; macos_smoke.py (CI, real app)
 tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a headless Shell
 ```
 
@@ -296,6 +312,41 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
   `remoteControlAtStartup` on, the tab session shows up in the app again. Busy -> "still working" message;
   any other "elsewhere" process is still refused. Checked first that `claude remote-control` does not respawn
   a child stopped this way (its count drops and the registry entry goes away).
+- 2026-12-06: macOS moves to a menu bar app that controls the terminal from outside (owner request: "like
+  the Linux top bar, not inside iTerm2"), for Terminal.app or iTerm2, chosen on first open (skipped when
+  only Terminal exists) and switchable in Settings. Owner's choices: native SwiftUI popover over the web
+  panel in a popover (asked after it was clear a native menu could have search and rename too), keep the
+  iTerm2 Toolbelt as a second view, Terminal.app opens tabs via Accessibility (falls back to a window).
+- 2026-12-06: Both terminals are driven with AppleScript (osascript), and iTerm2 drops the Python API for
+  control: one approach for both, and no cookie request/permission dance from outside iTerm2 (the reason
+  launchd was rejected on 2026-11-18). iTerm2's AppleScript is officially "deprecated" but shipped; verify
+  on the owner's version. Scripts take values only as `on run argv` arguments. Tabs of every *running*
+  terminal are listed (psutil name check first, plus `is running` in the script), so focus works in
+  either; only opening uses the choice. Listing failures (e.g. Automation denied) skip that terminal,
+  which makes its sessions "elsewhere" (never resumed): fail safe.
+- 2026-12-06: Terminal.app has no scriptable "new tab". The open script presses Cmd-T via System Events
+  (Accessibility + Automation of System Events), waits for the tab count to grow, then `do script ... in`
+  that tab. Any failure -> `do script` in a new window, and `needsAccessibility` tells the app to show
+  the permission hint. A freshly launched Terminal reuses its first window. `before` is a reserved word
+  in AppleScript (found by the osacompile CI test).
+- 2026-12-06: Runtime = the app spawns `ccbelt serve --menubar` (the venv Python path is written into the
+  bundle's `Resources/backend-python` at install) and restarts it with backoff. The child is the app's,
+  so macOS shows ccbelt (not python) in permission prompts. The backend exits on stdin EOF, so it can't
+  outlive a crashed app; the read runs in a daemon thread (an executor thread would block shutdown).
+- 2026-12-06: Toolbelt kept as an extra view on the same backend: the AutoLaunch shim now runs
+  `ccbelt toolbelt`, which only registers the web view with the URL from `panel.url` (re-registering
+  when it changes) and opens the app if no backend runs. Because the backend can restart under a
+  registered Toolbelt, the server reuses its previous port and token (from `panel.url`) when the port is
+  free; `panel.url` is no longer deleted on exit on macOS.
+- 2026-12-06: `ccbelt install` compiles the Swift package with the Command Line Tools (copied to
+  `app-build/src`, scratch in `app-build/.build`), assembles the bundle, ad-hoc signs it and replaces
+  `~/Applications/ccbelt.app` (only if its bundle id is ours). No Developer ID: macOS re-asks permissions
+  after each rebuild. The app turns on "open at login" once on first launch (SMAppService); uninstall runs
+  the binary with `--unregister-login` since only the app can remove its login item.
+- 2026-12-06: Swift package uses tools-version 5.10 (Swift 5 language mode) to avoid Swift 6 strict
+  concurrency errors in a codebase that can only be compiled in CI from the Linux dev machine. The
+  terminal choice lives in `userdata.sqlite3` (settings table), not config.toml, so the app never rewrites
+  the hand-edited TOML.
 
 ---
 
