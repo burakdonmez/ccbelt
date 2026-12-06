@@ -1,7 +1,7 @@
 [project]
 name = "ccbelt"
-version = "0.2.0"
-description = "All your Claude Code sessions in one list (iTerm2 on macOS, GNOME + WezTerm on Linux): search them, resume them, jump to their tab."
+version = "0.3.0"
+description = "All your Claude Code sessions in one list (a menu bar app with Terminal or iTerm2 on macOS, GNOME + WezTerm on Linux): search them, resume them, jump to their tab."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"

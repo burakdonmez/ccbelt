@@ -360,7 +360,7 @@ Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 ne
 - [x] Panel: date groups, sort, search, filters, favorites, rename, working pulse, expiry,
       cost, profiles, new-session form, detail view, keyboard navigation, light/dark
 - [x] CLI: install / restart / uninstall / doctor / serve (+ --preview) / index
-- [x] Test suite (144 pytest + gjs tests, synthetic data, no terminal or network), ruff, mypy --strict, CI
+- [x] Test suite (188 pytest + gjs tests + macOS app smoke test in CI, synthetic data, no terminal or network), ruff, mypy --strict, CI
 - [x] README screenshots from demo data (panel close-up and panel inside iTerm2)
 - [x] Linux: WezTerm bridge, XDG paths, Linux procStart, systemd user service, GNOME Shell
       extension (search, filters, project/sort, date groups, star, copy, new session, window
@@ -368,18 +368,19 @@ Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 ne
 
 ### Up Next
 - [ ] macOS menu bar app (plan approved 2026-12-06, branch `macos-menubar`):
-  - [ ] Phase 1: AppleScript bridge for iTerm2 + Terminal.app, terminal setting, `serve --menubar`,
+  - [x] Phase 1: AppleScript bridge for iTerm2 + Terminal.app, terminal setting, `serve --menubar`,
         register-only Toolbelt shim
-  - [ ] Phase 2: SwiftUI app core (backend supervisor, API + SSE client, list, filters, search, open)
-  - [ ] Phase 3: SwiftUI rename, detail, new session, keyboard, terminal chooser, settings
-  - [ ] Phase 4: install / restart / uninstall / doctor, Swift build in CI, README, 0.3.0
+  - [x] Phase 2: SwiftUI app core (backend supervisor, API + SSE client, list, filters, search, open)
+  - [x] Phase 3: SwiftUI rename, detail, new session, keyboard, terminal chooser, settings
+  - [x] Phase 4: install / restart / uninstall / doctor, Swift build in CI, README, 0.3.0
   - [ ] Phase 5: verify on the Mac with the owner: `ccbelt install` from the branch, Automation prompts for
         iTerm2/Terminal/System Events, first-open chooser, open/focus in both terminals, Terminal tab vs
         window fallback, Accessibility prompt, login item, Toolbelt view still works (and survives
         `ccbelt restart`), `ccbelt uninstall` removes the login item, popover look in light/dark,
         keyboard shortcuts, README screenshot of the menu bar app
-- [ ] Verify in iTerm2: closing a tab clears the dot; `/clear` moves the dot to the new session
+- [ ] Verify on the Mac: closing a tab clears the dot; `/clear` moves the dot to the new session
 - [ ] Check whether the Toolbelt entry disappears when the script dies
+- [ ] Merge `macos-menubar` into master after phase 5
 - [ ] Publish to PyPI so `uv tool install ccbelt` works
 - [ ] Linux: verify on the real desktop after log-in (window raise, new session, cold start via the menu)
 - [ ] Linux phase 2: rename, detail view (recap, prompts, token breakdown), global hotkey
