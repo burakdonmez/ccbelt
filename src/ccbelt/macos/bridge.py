@@ -110,14 +110,24 @@ _ITERM_OPEN = (
     set ttl to item 2 of argv
 """
     + _SEP
-    + """    tell application id "com.googlecode.iterm2"
+    + """    set wasRunning to application id "com.googlecode.iterm2" is running
+    tell application id "com.googlecode.iterm2"
         activate
+        if not wasRunning then
+            -- A freshly launched iTerm2 opens its own first window a moment later: use that one.
+            repeat 60 times
+                if (count of windows) > 0 then exit repeat
+                delay 0.05
+            end repeat
+        end if
         set w to current window
         if w is missing value then
             set w to (create window with default profile)
             set t to current tab of w
-        else
+        else if wasRunning then
             tell w to set t to (create tab with default profile)
+        else
+            set t to current tab of w
         end if
         set s to current session of t
         tell s

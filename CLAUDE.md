@@ -373,7 +373,11 @@ Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 ne
   - [ ] Phase 2: SwiftUI app core (backend supervisor, API + SSE client, list, filters, search, open)
   - [ ] Phase 3: SwiftUI rename, detail, new session, keyboard, terminal chooser, settings
   - [ ] Phase 4: install / restart / uninstall / doctor, Swift build in CI, README, 0.3.0
-  - [ ] Phase 5: verify on the Mac with the owner
+  - [ ] Phase 5: verify on the Mac with the owner: `ccbelt install` from the branch, Automation prompts for
+        iTerm2/Terminal/System Events, first-open chooser, open/focus in both terminals, Terminal tab vs
+        window fallback, Accessibility prompt, login item, Toolbelt view still works (and survives
+        `ccbelt restart`), `ccbelt uninstall` removes the login item, popover look in light/dark,
+        keyboard shortcuts, README screenshot of the menu bar app
 - [ ] Verify in iTerm2: closing a tab clears the dot; `/clear` moves the dot to the new session
 - [ ] Check whether the Toolbelt entry disappears when the script dies
 - [ ] Publish to PyPI so `uv tool install ccbelt` works
@@ -381,6 +385,5 @@ Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 ne
 - [ ] Linux phase 2: rename, detail view (recap, prompts, token breakdown), global hotkey
 - [ ] Show `waiting` (Claude needs input) as its own state in both UIs
 - [ ] Linux screenshot for the README from demo data
-- [ ] Re-verify on macOS after the terminal-neutral refactor (iTerm2 open/focus, copy)
 - [ ] Linux: `wezterm cli` timeouts leave orphaned AppImage FUSE processes; kill the process group (or call the
       extracted binary) so nothing leaks
