@@ -10,7 +10,7 @@ from conftest import FakeLive, FakeRoot, FakeTerminal, user
 
 from ccbelt.indexer.scanner import Scanner
 from ccbelt.indexer.store import Store
-from ccbelt.service import SessionService
+from ccbelt.service import OpenError, SessionService
 from ccbelt.userdata import UserData
 from ccbelt.web.server import TOKEN_HEADER, Broadcaster, PanelServer
 
@@ -123,3 +123,57 @@ class TestApi:
         )
         assert status == 200
         assert client.terminal.opened[-1][0].endswith(" claude")
+
+
+class FakeChoice:
+    def __init__(self) -> None:
+        self.terminal = "iterm2"
+
+    def settings(self) -> dict[str, Any]:
+        return {"terminal": self.terminal}
+
+    def choose(self, terminal: object) -> dict[str, Any]:
+        if terminal not in ("iterm2", "terminal"):
+            raise OpenError("bad_terminal", "That terminal isn't installed.")
+        self.terminal = str(terminal)
+        return self.settings()
+
+
+class TestSettings:
+    async def test_settings_exist_only_where_there_is_a_choice(self, client: Client) -> None:
+        assert (await client.request("GET", "/api/settings"))[0] == 404
+
+    async def test_read_and_choose_the_terminal(self, client: Client, tmp_path: Path) -> None:
+        server = PanelServer(client.server._service, Broadcaster(), lambda: None, terminal_choice=FakeChoice())
+        await server.start()
+        other = Client(server, client.terminal)
+        try:
+            assert await other.request("GET", "/api/settings") == (200, {"terminal": "iterm2"})
+            status, body = await other.request("POST", "/api/settings", json={"terminal": "terminal"})
+            assert (status, body) == (200, {"ok": True, "terminal": "terminal"})
+            status, body = await other.request("POST", "/api/settings", json={"terminal": "xterm"})
+            assert (status, body["error"]) == (409, "bad_terminal")
+            assert (await other.request("POST", "/api/settings", data={"terminal": "terminal"}))[0] == 415
+            assert (await other.request("GET", "/api/settings", token=False))[0] == 403
+        finally:
+            await other.http.close()
+            await server.stop()
+
+
+class TestAddress:
+    async def test_a_restart_keeps_the_port_and_token_when_free(self, client: Client) -> None:
+        service = client.server._service
+        first = PanelServer(service, Broadcaster(), lambda: None)
+        await first.start()
+        port, token = first.port, first.token
+        await first.stop()
+        second = PanelServer(service, Broadcaster(), lambda: None, token=token)
+        await second.start(port)
+        assert (second.port, second.url) == (port, first.url)
+        await second.stop()
+
+    async def test_a_taken_port_falls_back_to_a_random_one(self, client: Client) -> None:
+        server = PanelServer(client.server._service, Broadcaster(), lambda: None)
+        await server.start(client.server.port)
+        assert server.port not in (0, client.server.port)
+        await server.stop()

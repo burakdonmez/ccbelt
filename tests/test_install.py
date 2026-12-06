@@ -16,6 +16,7 @@ class TestInstall:
         text = path.read_text()
         assert install.SHIM_MARKER in text
         assert "PYTHON = '/opt/venv/bin/python'" in text
+        assert '"-m", "ccbelt", "toolbelt"' in text
         compile(text, str(path), "exec")
 
     def test_reinstall_is_idempotent(self, tmp_path: Path) -> None:

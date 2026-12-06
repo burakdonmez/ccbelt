@@ -30,10 +30,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     index_cmd.add_argument("--all", action="store_true", help="include hidden (empty) sessions")
     index_cmd.add_argument("--db", type=Path, help="override the cache database path")
 
-    serve_cmd = sub.add_parser("serve", help="run the panel server (started for you by iTerm2 or systemd)")
+    serve_cmd = sub.add_parser("serve", help="run the panel server (started for you by the ccbelt app or systemd)")
     serve_cmd.add_argument(
         "--preview", action="store_true", help="serve the panel without a terminal, for UI work in a browser"
     )
+    serve_cmd.add_argument("--menubar", action="store_true", help=argparse.SUPPRESS)
+    sub.add_parser("toolbelt", help=argparse.SUPPRESS)
     install_cmd = sub.add_parser(
         "install", help="set ccbelt up (iTerm2 on macOS, GNOME + systemd on Linux) and start it"
     )
@@ -47,6 +49,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     config = load_config()
     _setup_logging(config, verbose=args.verbose, to_file=args.command == "serve" and not args.preview)
 
+    if args.command == "toolbelt":
+        from ccbelt.iterm.toolbelt import run_toolbelt
+
+        run_toolbelt(config)
+        return 0
+
     if args.command == "index":
         return _cmd_index(config, dump=args.dump, include_hidden=args.all, db=args.db)
     if args.command == "serve":
@@ -55,7 +63,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.preview:
             serve_preview(config)
         else:
-            serve(config)
+            serve(config, menubar=args.menubar)
         return 0
     if sys.platform != "darwin" and args.command in ("install", "restart", "uninstall", "doctor"):
         return _linux_command(args.command, config, purge=getattr(args, "purge", False))

@@ -1,4 +1,4 @@
-"""What the user decides inside ccbelt: favorites and custom names.
+"""What the user decides inside ccbelt: favorites, custom names and settings made in the app.
 
 Kept in its own database, separate from the index cache: the cache is rebuilt freely,
 but this cannot be re-derived. Nothing here is ever written under a Claude config dir.
@@ -17,6 +17,7 @@ NAME_MAX = 200
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS favorites (session_id TEXT PRIMARY KEY, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS names (session_id TEXT PRIMARY KEY, name TEXT NOT NULL, updated REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -30,6 +31,7 @@ class UserData:
         self._conn.commit()
         self._favorites: set[str] = {r[0] for r in self._conn.execute("SELECT session_id FROM favorites")}
         self._names: dict[str, str] = dict(self._conn.execute("SELECT session_id, name FROM names").fetchall())
+        self._settings: dict[str, str] = dict(self._conn.execute("SELECT key, value FROM settings").fetchall())
 
     def is_favorite(self, session_id: str) -> bool:
         return session_id in self._favorites
@@ -57,6 +59,14 @@ class UserData:
             self._conn.execute("DELETE FROM names WHERE session_id = ?", (session_id,))
             self._names.pop(session_id, None)
             return None
+
+    def setting(self, key: str) -> str | None:
+        return self._settings.get(key)
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
+            self._settings[key] = value
 
     def close(self) -> None:
         with self._lock:

@@ -301,6 +301,8 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
 
 ## Build Status
 
+Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 needs the Mac and the owner)
+
 ### Done
 - [x] Investigation (session format, iTerm2 API, hooks) and plan
 - [x] Indexer (incremental, anchored), live registry (psutil), iTerm2 bridge, service, server, SSE
@@ -314,6 +316,13 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
       raise), install / restart / uninstall / doctor, gjs + headless-Shell tests, CI on Ubuntu
 
 ### Up Next
+- [ ] macOS menu bar app (plan approved 2026-12-06, branch `macos-menubar`):
+  - [ ] Phase 1: AppleScript bridge for iTerm2 + Terminal.app, terminal setting, `serve --menubar`,
+        register-only Toolbelt shim
+  - [ ] Phase 2: SwiftUI app core (backend supervisor, API + SSE client, list, filters, search, open)
+  - [ ] Phase 3: SwiftUI rename, detail, new session, keyboard, terminal chooser, settings
+  - [ ] Phase 4: install / restart / uninstall / doctor, Swift build in CI, README, 0.3.0
+  - [ ] Phase 5: verify on the Mac with the owner
 - [ ] Verify in iTerm2: closing a tab clears the dot; `/clear` moves the dot to the new session
 - [ ] Check whether the Toolbelt entry disappears when the script dies
 - [ ] Publish to PyPI so `uv tool install ccbelt` works

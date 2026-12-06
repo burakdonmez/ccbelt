@@ -27,13 +27,13 @@ ITERM_APP = Path("/Applications/iTerm.app")
 MIN_ITERM_VERSION = (3, 4)
 
 _SHIM_TEMPLATE = """#!/usr/bin/env python3
-{marker} Starts the ccbelt Toolbelt panel when iTerm2 launches.
+{marker} Adds the ccbelt panel to iTerm2's Toolbelt when iTerm2 launches.
 # It replaces itself with ccbelt's own Python, keeping the ITERM2_COOKIE that iTerm2 passed in.
 # Re-run `ccbelt install` after moving or reinstalling ccbelt; `ccbelt uninstall` removes this file.
 import os
 
 PYTHON = {python!r}
-os.execv(PYTHON, [PYTHON, "-m", "ccbelt", "serve"])
+os.execv(PYTHON, [PYTHON, "-m", "ccbelt", "toolbelt"])
 """
 
 

@@ -1,4 +1,4 @@
-"""What the service needs from a terminal app. iTerm2 and WezTerm each implement it."""
+"""What the service needs from a terminal app. The macOS and WezTerm bridges implement it."""
 
 from __future__ import annotations
 
@@ -19,4 +19,14 @@ class Terminal(Protocol):
 
         `opened` is true right after `open_tab`, when window titles may not have caught up yet.
         """
+        ...
+
+
+class TerminalChoice(Protocol):
+    """Which terminal opens new tabs, where there is more than one (macOS: Terminal.app or iTerm2)."""
+
+    def settings(self) -> dict[str, Any]: ...
+
+    def choose(self, terminal: object) -> dict[str, Any]:
+        """Store the choice and return the new settings. Raises OpenError for an unknown terminal."""
         ...

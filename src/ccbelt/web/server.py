@@ -1,4 +1,4 @@
-"""Local HTTP server for the Toolbelt panel.
+"""Local HTTP server for the panels (menu bar app, iTerm2 Toolbelt, GNOME extension).
 
 It can make the user's terminal run commands, so every request must carry the per-launch
 token and a 127.0.0.1 Host header (blocks other websites and DNS rebinding).
@@ -19,6 +19,7 @@ from typing import Any
 from aiohttp import web
 
 from ccbelt.service import OpenError, SessionService
+from ccbelt.terminal import TerminalChoice
 
 logger = logging.getLogger(__name__)
 
@@ -60,11 +61,19 @@ class Broadcaster:
 
 
 class PanelServer:
-    def __init__(self, service: SessionService, broadcaster: Broadcaster, on_action: Callable[[], None]) -> None:
+    def __init__(
+        self,
+        service: SessionService,
+        broadcaster: Broadcaster,
+        on_action: Callable[[], None],
+        terminal_choice: TerminalChoice | None = None,
+        token: str | None = None,
+    ) -> None:
         self._service = service
         self._broadcaster = broadcaster
         self._on_action = on_action
-        self.token = secrets.token_urlsafe(32)
+        self._terminal_choice = terminal_choice
+        self.token = token or secrets.token_urlsafe(32)
         self._allowed_hosts: set[str] = set()
         self._runner: web.AppRunner | None = None
         self.port = 0
@@ -73,7 +82,8 @@ class PanelServer:
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}/?t={self.token}"
 
-    async def start(self) -> None:
+    async def start(self, port: int = 0) -> None:
+        """Listen on `port` if it is free, else on a random one."""
         app = web.Application(middlewares=[self._guard])
         app.router.add_get("/", self._index)
         app.router.add_get("/static/{name}", self._static)
@@ -86,10 +96,18 @@ class PanelServer:
         app.router.add_post("/api/copy", self._copy)
         app.router.add_post("/api/favorite", self._favorite)
         app.router.add_post("/api/rename", self._rename)
+        if self._terminal_choice is not None:
+            app.router.add_get("/api/settings", self._settings)
+            app.router.add_post("/api/settings", self._choose)
         self._runner = web.AppRunner(app, access_log=None)
         await self._runner.setup()
-        site = web.TCPSite(self._runner, "127.0.0.1", 0)
-        await site.start()
+        try:
+            await web.TCPSite(self._runner, "127.0.0.1", port).start()
+        except OSError:
+            if not port:
+                raise
+            logger.info("port %d is taken; using a random one", port)
+            await web.TCPSite(self._runner, "127.0.0.1", 0).start()
         self.port = int(self._runner.addresses[0][1])
         self._allowed_hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
         logger.info("panel server listening on 127.0.0.1:%d", self.port)
@@ -179,6 +197,19 @@ class PanelServer:
             return {"name": name}
 
         return await _json_action(request, act, "Could not rename the session; see the log.")
+
+    async def _settings(self, request: web.Request) -> web.Response:
+        assert self._terminal_choice is not None
+        return web.json_response(self._terminal_choice.settings())
+
+    async def _choose(self, request: web.Request) -> web.Response:
+        choice = self._terminal_choice
+        assert choice is not None
+
+        async def act(body: dict[str, Any]) -> dict[str, Any]:
+            return choice.choose(body.get("terminal"))
+
+        return await _json_action(request, act, "Could not save the setting; see the log.")
 
     async def _events(self, request: web.Request) -> web.StreamResponse:
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream", **_SECURITY_HEADERS})
