@@ -7,6 +7,7 @@ Each process is resolved to its controlling TTY so it can be matched to an iTerm
 from __future__ import annotations
 
 import calendar
+import dataclasses
 import json
 import logging
 import os
@@ -16,6 +17,7 @@ from typing import Protocol
 
 import psutil
 
+from ccbelt.live import tmux
 from ccbelt.model import LiveProcess, is_valid_session_id
 
 logger = logging.getLogger(__name__)
@@ -53,7 +55,7 @@ class ClaudeRegistry:
                 proc = _resolve(root, data)
                 if proc is not None:
                     result.append(proc)
-        return result
+        return _with_viewers(result)
 
     def stop(self, procs: list[LiveProcess], timeout: float) -> bool:
         running: list[psutil.Process] = []
@@ -89,6 +91,9 @@ def _resolve(root: Path, data: dict[str, object]) -> LiveProcess | None:
     if created is not None and not _same_start(data.get("procStart"), created, pid):
         # The pid was reused by an unrelated process after Claude exited without cleanup.
         return None
+    entrypoint = str(data.get("entrypoint") or "")
+    # Headless app copies inherit the launcher's TMUX variables but have no pane of their own.
+    location = data.get("tmux") if entrypoint != "sdk-cli" else None
     return LiveProcess(
         pid=pid,
         session_id=session_id,
@@ -96,8 +101,24 @@ def _resolve(root: Path, data: dict[str, object]) -> LiveProcess | None:
         kind=str(data.get("kind") or "interactive"),
         status=str(data.get("status") or ""),
         tty=tty or None,
-        entrypoint=str(data.get("entrypoint") or ""),
+        entrypoint=entrypoint,
+        tmux=tmux.locate(pid, location) if location else None,
     )
+
+
+def _with_viewers(procs: list[LiveProcess]) -> list[LiveProcess]:
+    """Fill in which tmux clients show each tmux-hosted process's window (one call per server)."""
+    by_socket: dict[str, dict[str, list[str]]] = {}
+    result: list[LiveProcess] = []
+    for proc in procs:
+        if proc.tmux is None:
+            result.append(proc)
+            continue
+        if proc.tmux.socket not in by_socket:
+            by_socket[proc.tmux.socket] = tmux.viewers(proc.tmux.socket)
+        ttys = tuple(by_socket[proc.tmux.socket].get(proc.tmux.window, ()))
+        result.append(dataclasses.replace(proc, viewer_ttys=ttys))
+    return result
 
 
 def _same_start(proc_start: object, created: float, pid: int | None = None, proc_root: Path = _PROC) -> bool:

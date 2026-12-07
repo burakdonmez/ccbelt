@@ -50,6 +50,16 @@ class SessionInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class TmuxPane:
+    """Where a Claude process runs inside tmux: server socket, session name, window and pane ids."""
+
+    socket: str
+    session: str
+    window: str
+    pane: str
+
+
+@dataclass(frozen=True, slots=True)
 class LiveProcess:
     """A running `claude` process from `<root>/sessions/<pid>.json`."""
 
@@ -61,6 +71,9 @@ class LiveProcess:
     tty: str | None
     # "sdk-cli" = headless child of `claude remote-control` (a session started from the phone or web).
     entrypoint: str = ""
+    tmux: TmuxPane | None = None
+    # ttys of tmux clients currently showing this process's window (a tab attached to it).
+    viewer_ttys: tuple[str, ...] = ()
 
     @property
     def headless(self) -> bool:

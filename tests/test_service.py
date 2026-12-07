@@ -8,12 +8,13 @@ from conftest import FakeLive, FakeRoot, FakeTerminal, assistant, usage, user
 
 from ccbelt.indexer.scanner import Scanner
 from ccbelt.indexer.store import Store
-from ccbelt.model import LiveProcess, TermSession
+from ccbelt.model import LiveProcess, TermSession, TmuxPane
 from ccbelt.service import OpenError, SessionService, build_new_command, build_resume_command
 from ccbelt.userdata import UserData
 
 SID = "aaaaaaaa-0000-0000-0000-000000000001"
 OTHER = "aaaaaaaa-0000-0000-0000-000000000002"
+PANE = TmuxPane("/tmp/tmux-1000/claude-rc", "claude-rc", "@3", "%3")
 
 
 class Harness:
@@ -168,6 +169,40 @@ class TestOpenOrFocus:
         harness.running(SID, "/dev/pts/8", entrypoint="sdk-cli")
         await harness.service.refresh()
         assert harness.live.stopped == []
+
+    async def test_a_session_in_tmux_opens_a_tab_attached_to_its_window(self, harness: Harness) -> None:
+        harness.live.procs.append(
+            LiveProcess(1000, SID, harness.roots[0].path, "interactive", "idle", "/dev/pts/0", "cli", PANE)
+        )
+        await harness.service.refresh()
+        assert harness.row(SID)["state"] == "elsewhere"
+        assert (await harness.service.open_or_focus(SID)).action == "opened"
+        command, title = harness.terminal.opened[0]
+        assert command.startswith(f"tmux -S {PANE.socket} new-session -t claude-rc") and command.endswith("@3")
+        assert title == "work task"
+        assert harness.live.stopped == []
+
+    async def test_a_tab_attached_to_the_tmux_window_counts_as_open_and_is_focused(self, harness: Harness) -> None:
+        harness.terminal.tabs.append(TermSession("tab-7", "/dev/pts/5"))
+        harness.live.procs.append(
+            LiveProcess(
+                1000, SID, harness.roots[0].path, "interactive", "idle", "/dev/pts/0", "cli", PANE, ("/dev/pts/5",)
+            )
+        )
+        await harness.service.refresh()
+        assert harness.row(SID)["state"] == "open"
+        assert (await harness.service.open_or_focus(SID)).action == "focused"
+        assert (harness.terminal.focused, harness.terminal.opened) == (["tab-7"], [])
+
+    async def test_tmux_plus_another_terminal_copy_is_still_refused(self, harness: Harness) -> None:
+        harness.live.procs.append(
+            LiveProcess(1000, SID, harness.roots[0].path, "interactive", "idle", "/dev/pts/0", "cli", PANE)
+        )
+        harness.running(SID, "/dev/ttys999")
+        await harness.service.refresh()
+        with pytest.raises(OpenError) as err:
+            await harness.service.open_or_focus(SID)
+        assert err.value.code == "running_elsewhere"
 
     async def test_unknown_live_state_refuses_to_open_and_keeps_last_known_state(self, harness: Harness) -> None:
         harness.terminal.tabs.append(TermSession("tab-1", "/dev/ttys005"))

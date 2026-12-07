@@ -17,7 +17,8 @@ from typing import Any
 from ccbelt.indexer.parser import parse_timestamp
 from ccbelt.indexer.scanner import Scanner
 from ccbelt.live.registry import LiveSource
-from ccbelt.model import LiveProcess, OpenState, SessionInfo, TermSession, is_valid_session_id
+from ccbelt.live.tmux import attach_command
+from ccbelt.model import LiveProcess, OpenState, SessionInfo, TermSession, TmuxPane, is_valid_session_id
 from ccbelt.pricing import (
     CACHE_READ,
     CACHE_WRITE_1H,
@@ -131,14 +132,17 @@ class SessionService:
                 if await self._terminal.focus(term_id):
                     return OpenResult("focused", await self._terminal.window_hint(term_id))
                 self._pending.pop(info.session_id, None)
-            if state is OpenState.ELSEWHERE:
-                await self._take_over(info.session_id)
             if self._live_failed:
                 raise OpenError("live_unknown", "Can't tell right now whether this session is already running.")
-            _require_dir(info.cwd)
-            opened = await self._terminal.open_tab(
-                build_resume_command(info, self._default_root), _tab_title(self._display_name(info))
-            )
+            pane = self._tmux_pane(info.session_id) if state is OpenState.ELSEWHERE else None
+            if pane is not None:
+                command = attach_command(pane)
+            else:
+                if state is OpenState.ELSEWHERE:
+                    await self._take_over(info.session_id)
+                _require_dir(info.cwd)
+                command = build_resume_command(info, self._default_root)
+            opened = await self._terminal.open_tab(command, _tab_title(self._display_name(info)))
             self._pending[info.session_id] = _Pending(opened.session_id, opened.tty, time.monotonic())
             self._term_ids.add(opened.session_id)
             return OpenResult("opened", await self._terminal.window_hint(opened.session_id, opened=True))
@@ -245,6 +249,18 @@ class SessionService:
             raise OpenError("not_found", "Session not found. It may have been deleted.")
         return info
 
+    def _tmux_pane(self, session_id: str) -> TmuxPane | None:
+        """The tmux pane a terminal-hosted copy runs in, if that is the only kind of copy running.
+
+        Such a session (e.g. reopened from the phone with `claude-rc open`) is shown in a new tab
+        attached to its tmux window: same process, same Remote Control entry in the Claude app.
+        """
+        procs = self._live_by_session.get(session_id, [])
+        panes = [p.tmux for p in procs if not p.headless and p.tmux is not None]
+        if len(panes) != 1 or any(not p.headless and p.tmux is None for p in procs):
+            return None
+        return panes[0]
+
     async def _take_over(self, session_id: str) -> None:
         """Stop a headless Remote Control copy of the session so it can be resumed in a tab.
 
@@ -333,8 +349,9 @@ class SessionService:
     def _state_for(self, session_id: str) -> tuple[OpenState, str | None]:
         procs = self._live_by_session.get(session_id, [])
         for proc in procs:
-            if proc.tty is not None and proc.tty in self._term_by_tty:
-                return OpenState.OPEN, self._term_by_tty[proc.tty]
+            for tty in (proc.tty, *proc.viewer_ttys):
+                if tty is not None and tty in self._term_by_tty:
+                    return OpenState.OPEN, self._term_by_tty[tty]
         pending = self._pending.get(session_id)
         if pending is not None and pending.term_session_id in self._term_ids:
             return OpenState.OPEN, pending.term_session_id

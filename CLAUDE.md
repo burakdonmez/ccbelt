@@ -125,8 +125,10 @@ and `.claude-<name>` -> <Name>. Resuming a session from a non-default root runs
 `sessions/<pid>.json` -> pid -> controlling TTY (Linux: `/proc/<pid>/stat` read fresh; else psutil; start time verified against `procStart`)
 -> terminal tab with the same tty (AppleScript `tty` of an iTerm2 session or a Terminal tab, or
 `tty_name` from `wezterm cli list`). On macOS tabs of both terminals are listed (only while that
-app runs: `tell application` would launch it); ids are `iterm2:<unique id>` / `terminal:<tty>`. Live sessions whose TTY is not in the terminal (other terminals, `bg` jobs,
-tmux) are "running elsewhere" and are not resumed. Exception: a headless Remote Control child
+app runs: `tell application` would launch it); ids are `iterm2:<unique id>` / `terminal:<tty>`. Live sessions whose TTY is not in the terminal (other terminals, `bg` jobs)
+are "running elsewhere" and are not resumed. A session in a tmux pane (registry `tmux: "<session>:@<window>.%<pane>"`,
+socket from the process's `TMUX` variable) counts as open when a tab is a tmux client showing that window, and a
+click opens a tab attached to it (grouped session, `destroy-unattached`) instead of refusing. Exception: a headless Remote Control child
 (`entrypoint: "sdk-cli"`, a session started from the Claude app) is taken over on click when idle:
 stopped with SIGTERM, then resumed in a tab. Every refresh also stops an idle headless copy of a session
 that has a non-headless process too (duplicate guard), with a desktop notification on Linux.
@@ -155,6 +157,7 @@ src/ccbelt/
   indexer/store.py   SQLite cache + FTS5 search
   indexer/scanner.py walks roots (incl. subagents), incremental re-parse
   live/registry.py   Claude's sessions/<pid>.json + pid -> tty
+  live/tmux.py       the only tmux caller: a process's pane, clients viewing a window, attach command
   terminal.py        the Terminal protocol both bridges implement, TerminalChoice
   macos/bridge.py    the only osascript caller: Terminal.app + iTerm2, the terminal choice
   macos/app/         the SwiftUI menu bar app (Swift package + Info.plist template)
@@ -352,7 +355,7 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
 - 2026-12-06: Bug from real use (owner: "phone sessions don't show up on the mini PC, and they diverge"). (1) Messages
   sent from the Claude app are `promptSource: "sdk"`, which the filter rejected: phone sessions had no name, no
   prompt count and no search text, and stayed hidden until Claude's first reply. Measured on every local transcript:
-  all 26 `sdk` prompts are `origin.kind: human`; accepted now (SCHEMA_VERSION 7). (2) A take-over leaves two entries
+  all 26 `sdk` prompts are `origin.kind: human`; accepted now (SCHEMA_VERSION 7; 8 after the old service overwrote the v7 cache). (2) A take-over leaves two entries
   in the app for one conversation: the tab registers a new Remote Control session (CLI-style title) and the old
   app entry stays. The 2026-12-04 check holds (`claude remote-control` doesn't respawn a stopped copy on its own),
   but *opening the old entry in the app* starts a new headless copy that resumes the same transcript with the
@@ -361,6 +364,18 @@ tests/gnome/         gjs tests for lib.js; headless.sh + devtools.js drive a hea
   archive the old one (no API), so the service stops such a copy on its next refresh (2 s poll) while it is idle,
   leaves a busy one until it goes idle, tries each pid once, and sends a `notify-send` notification on Linux.
   Copies that are only headless (no tab or terminal process) are never stopped by the guard.
+- 2026-12-07: Bug from real use: the owner closed leylek's WezTerm tab, a phone session reopened it with
+  `claude-rc open` (homelab: a window in the private `tmux -L claude-rc` server), and clicking it in ccbelt said
+  "running somewhere else". Taking it over (stop + resume) was rejected: it restarts the process and the tab would
+  register yet another app entry. Instead ccbelt attaches: a tab runs `tmux -S <socket> new-session -t <session>
+  ; set-option destroy-unattached on ; select-window -t @<window>`. A grouped session shares windows but keeps
+  its own current window, so it never changes what another client sees, and it disappears with the tab; the
+  Claude process and its Remote Control entry are untouched. The registry gives session/window/pane but not the
+  server, so the socket comes from the process's `TMUX` environment variable. Open-state = a tmux client
+  (`list-clients`, one call per server per refresh) showing that window has a tab's tty. Headless app copies
+  inherit the launcher's `TMUX` and `tmux` field, so they are never treated as tmux-hosted (otherwise attaching
+  to the launcher window would mark every phone session open). Verified live: open -> tab attached to @3, state
+  "open", second click focuses, same pid.
 
 ---
 
@@ -374,9 +389,10 @@ Run mode: straight through (macOS menu bar plan, approved 2026-12-06; phase 5 ne
 - [x] Panel: date groups, sort, search, filters, favorites, rename, working pulse, expiry,
       cost, profiles, new-session form, detail view, keyboard navigation, light/dark
 - [x] CLI: install / restart / uninstall / doctor / serve (+ --preview) / index
-- [x] Test suite (193 pytest + gjs tests + macOS app smoke test in CI, synthetic data, no terminal or network), ruff, mypy --strict, CI
+- [x] Test suite (208 pytest + gjs tests + macOS app smoke test in CI, synthetic data, no terminal or network), ruff, mypy --strict, CI
 - [x] README screenshots from demo data (panel close-up and panel inside iTerm2)
 - [x] Accept Claude app (`sdk`) prompts; duplicate guard stops idle app copies of sessions open on this computer
+- [x] Sessions running in tmux open as a tab attached to their window (focus if already attached)
 - [x] Linux: WezTerm bridge, XDG paths, Linux procStart, systemd user service, GNOME Shell
       extension (search, filters, project/sort, date groups, star, copy, new session, window
       raise), install / restart / uninstall / doctor, gjs + headless-Shell tests, CI on Ubuntu
